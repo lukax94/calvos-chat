@@ -213,8 +213,6 @@ export async function serversRoutes(app: FastifyInstance) {
 
       const targetRes = targetUserIdInput
         ? await pool.query(
-<<<<<<< HEAD
-<<<<<<< HEAD
             `SELECT id, username, display_name, avatar_url, status FROM users WHERE id = $1`,
             [targetUserIdInput]
           )
@@ -222,24 +220,6 @@ export async function serversRoutes(app: FastifyInstance) {
             `SELECT id, username, display_name, avatar_url, status FROM users WHERE LOWER(username) = $1`,
             [usernameInput]
           );
-=======
-          `SELECT id, username, display_name, avatar_url, status FROM users WHERE id = $1`,
-          [targetUserIdInput]
-        )
-        : await pool.query(
-          `SELECT id, username, display_name, avatar_url, status FROM users WHERE LOWER(username) = $1`,
-          [usernameInput]
-        );
->>>>>>> 2a26627 (feat: adicionar membros ao servidor e status online/offline)
-=======
-            `SELECT id, username, display_name, avatar_url, status FROM users WHERE id = $1`,
-            [targetUserIdInput]
-          )
-        : await pool.query(
-            `SELECT id, username, display_name, avatar_url, status FROM users WHERE LOWER(username) = $1`,
-            [usernameInput]
-          );
->>>>>>> 2b109b2 (updates servidores)
 
       const targetUser = targetRes.rows[0];
       if (!targetUser) {
