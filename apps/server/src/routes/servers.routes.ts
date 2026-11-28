@@ -12,7 +12,7 @@ async function requireAuth(request: any, reply: any) {
 export async function serversRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
-  // Lista servidores em que o usuário participa (com canais e membros)
+  // Lista servidores em que o usuário participa (com canais)
   app.get("/servers", async (request) => {
     const userId = (request.user as { sub: string }).sub;
 
@@ -46,7 +46,7 @@ export async function serversRoutes(app: FastifyInstance) {
     return { servers: serversRes.rows };
   });
 
-  // Lista servidores públicos/disponíveis para entrar rápido (útil para testes multiusuário)
+  // Lista servidores para descoberta/entrada rápida
   app.get("/servers/discover", async (request) => {
     const userId = (request.user as { sub: string }).sub;
 
@@ -142,6 +142,115 @@ export async function serversRoutes(app: FastifyInstance) {
 
     return reply.send({ joined: true, serverId });
   });
+
+  // Lista membros de um servidor com status atual
+  app.get<{ Params: { serverId: string } }>(
+    "/servers/:serverId/members",
+    async (request, reply) => {
+      const userId = (request.user as { sub: string }).sub;
+      const { serverId } = request.params;
+
+      const memberCheck = await pool.query(
+        `SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2`,
+        [serverId, userId]
+      );
+
+      if (memberCheck.rowCount === 0) {
+        return reply.status(403).send({ error: "Você não é membro deste servidor." });
+      }
+
+      const membersRes = await pool.query(
+        `SELECT
+           u.id,
+           u.username,
+           u.display_name,
+           u.avatar_url,
+           u.status,
+           sm.role,
+           sm.joined_at
+         FROM server_members sm
+         JOIN users u ON u.id = sm.user_id
+         WHERE sm.server_id = $1
+         ORDER BY
+           CASE WHEN sm.role = 'owner' THEN 0 ELSE 1 END,
+           u.display_name ASC`,
+        [serverId]
+      );
+
+      return { members: membersRes.rows };
+    }
+  );
+
+  // Adiciona um membro ao servidor por username ou targetUserId
+  app.post<{ Params: { serverId: string }; Body: { username?: string; targetUserId?: string } }>(
+    "/servers/:serverId/members",
+    async (request, reply) => {
+      const currentUserId = (request.user as { sub: string }).sub;
+      const { serverId } = request.params;
+      const usernameInput = request.body.username?.trim().replace(/^@/, "").toLowerCase();
+      const targetUserIdInput = request.body.targetUserId?.trim();
+
+      if (!usernameInput && !targetUserIdInput) {
+        return reply
+          .status(400)
+          .send({ error: "Informe username ou targetUserId para adicionar ao servidor." });
+      }
+
+      const serverRes = await pool.query(`SELECT id FROM servers WHERE id = $1`, [serverId]);
+      if (!serverRes.rows[0]) {
+        return reply.status(404).send({ error: "Servidor não encontrado." });
+      }
+
+      const callerMember = await pool.query(
+        `SELECT role FROM server_members WHERE server_id = $1 AND user_id = $2`,
+        [serverId, currentUserId]
+      );
+      if (callerMember.rowCount === 0) {
+        return reply
+          .status(403)
+          .send({ error: "Apenas membros do servidor podem adicionar outros usuários." });
+      }
+
+      const targetRes = targetUserIdInput
+        ? await pool.query(
+            `SELECT id, username, display_name, avatar_url, status FROM users WHERE id = $1`,
+            [targetUserIdInput]
+          )
+        : await pool.query(
+            `SELECT id, username, display_name, avatar_url, status FROM users WHERE LOWER(username) = $1`,
+            [usernameInput]
+          );
+
+      const targetUser = targetRes.rows[0];
+      if (!targetUser) {
+        return reply.status(404).send({ error: "Usuário não encontrado." });
+      }
+
+      const inserted = await pool.query(
+        `INSERT INTO server_members (server_id, user_id, role)
+         VALUES ($1, $2, 'member')
+         ON CONFLICT (server_id, user_id) DO NOTHING
+         RETURNING server_id, user_id, role, joined_at`,
+        [serverId, targetUser.id]
+      );
+
+      if (inserted.rowCount === 0) {
+        return reply.status(409).send({ error: "Esse usuário já é membro do servidor." });
+      }
+
+      return reply.status(201).send({
+        member: {
+          id: targetUser.id,
+          username: targetUser.username,
+          display_name: targetUser.display_name,
+          avatar_url: targetUser.avatar_url,
+          status: targetUser.status,
+          role: inserted.rows[0].role,
+          joined_at: inserted.rows[0].joined_at,
+        },
+      });
+    }
+  );
 
   // Cria canal de texto em um servidor (apenas membros)
   app.post<{ Params: { serverId: string }; Body: { name: string } }>(

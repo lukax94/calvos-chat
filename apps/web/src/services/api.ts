@@ -68,6 +68,16 @@ export interface DiscoverServerItem {
   is_member: boolean;
 }
 
+export interface ServerMemberItem {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  status: "online" | "idle" | "dnd" | "offline";
+  role: "owner" | "member" | string;
+  joined_at: string;
+}
+
 export interface ChannelMessage {
   id: string;
   channel_id: string;
@@ -194,6 +204,25 @@ export const api = {
     return request<{ joined: boolean; serverId: string }>(
       `/servers/${serverId}/join`,
       { method: "POST" },
+      token
+    );
+  },
+
+  getServerMembers(serverId: string, token: string) {
+    return request<{ members: ServerMemberItem[] }>(
+      `/servers/${serverId}/members`,
+      {},
+      token
+    );
+  },
+
+  addServerMember(serverId: string, username: string, token: string) {
+    return request<{ member: ServerMemberItem }>(
+      `/servers/${serverId}/members`,
+      {
+        method: "POST",
+        body: JSON.stringify({ username }),
+      },
       token
     );
   },

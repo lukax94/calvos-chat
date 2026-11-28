@@ -7,6 +7,7 @@ import {
   type DmChannelSummary,
   type FriendItem,
   type ServerItem,
+  type ServerMemberItem,
   type UserProfile,
 } from "./services/api";
 import { chatSocket } from "./services/ws";
@@ -42,9 +43,10 @@ export function App() {
   activeDmIdRef.current = activeDmId;
   const [dmMessages, setDmMessages] = useState<ChatMessage[]>([]);
 
-  // Servidores, canais e mensagens de canal
+  // Servidores, membros, canais e mensagens de canal
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [discoverList, setDiscoverList] = useState<DiscoverServerItem[]>([]);
+  const [serverMembers, setServerMembers] = useState<ServerMemberItem[]>([]);
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const activeChannelIdRef = useRef<string | null>(null);
@@ -53,6 +55,8 @@ export function App() {
   const [channelMessages, setChannelMessages] = useState<ChannelMessage[]>([]);
   const [newServerName, setNewServerName] = useState("");
   const [newChannelName, setNewChannelName] = useState("");
+  const [addMemberUsername, setAddMemberUsername] = useState("");
+  const [serverFeedback, setServerFeedback] = useState("");
 
   const [draft, setDraft] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
@@ -92,6 +96,11 @@ export function App() {
     setDiscoverList(discoverData.servers);
   }
 
+  async function refreshServerMembers(currentToken: string, serverId: string) {
+    const res = await api.getServerMembers(serverId, currentToken);
+    setServerMembers(res.members);
+  }
+
   useEffect(() => {
     if (!token) {
       chatSocket.disconnect();
@@ -110,10 +119,9 @@ export function App() {
         await refreshAll(token);
         chatSocket.connect(token);
       })
-      .catch(() => {
+      .catch((err: any) => {
         if (cancelled) return;
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-        setToken(null);
+        setAuthError(err?.message || "Falha ao validar sessão em /auth/me.");
       });
 
     const unsubscribe = chatSocket.onEvent((ev) => {
@@ -148,6 +156,9 @@ export function App() {
         setFriends((prev) =>
           prev.map((f) => (f.id === ev.data.userId ? { ...f, status: ev.data.status } : f))
         );
+        setServerMembers((prev) =>
+          prev.map((m) => (m.id === ev.data.userId ? { ...m, status: ev.data.status } : m))
+        );
       }
     });
 
@@ -169,6 +180,14 @@ export function App() {
       .then((res) => setDmMessages(res.messages))
       .catch((err) => console.error(err));
   }, [token, activeDmId, viewMode]);
+
+  useEffect(() => {
+    if (!token || !activeServerId || viewMode !== "server") {
+      setServerMembers([]);
+      return;
+    }
+    refreshServerMembers(token, activeServerId).catch((err) => console.error(err));
+  }, [token, activeServerId, viewMode]);
 
   useEffect(() => {
     if (!token || !activeChannelId || viewMode !== "server") {
@@ -262,34 +281,71 @@ export function App() {
   async function handleCreateServer(e: React.FormEvent) {
     e.preventDefault();
     if (!token || newServerName.trim().length < 2) return;
-    const { server } = await api.createServer(newServerName.trim(), token);
-    setNewServerName("");
-    await refreshAll(token);
-    setViewMode("server");
-    setActiveServerId(server.id);
-    setActiveChannelId(server.channels[0]?.id || null);
+    setServerFeedback("");
+    try {
+      const { server } = await api.createServer(newServerName.trim(), token);
+      setNewServerName("");
+      await refreshAll(token);
+      setViewMode("server");
+      setActiveServerId(server.id);
+      setActiveChannelId(server.channels[0]?.id || null);
+    } catch (err: any) {
+      setServerFeedback(err.message);
+    }
   }
 
   async function handleJoinServer(serverId: string) {
     if (!token) return;
-    await api.joinServer(serverId, token);
-    const serversData = await api.listServers(token);
-    const discoverData = await api.discoverServers(token);
-    setServers(serversData.servers);
-    setDiscoverList(discoverData.servers);
-    const joined = serversData.servers.find((s) => s.id === serverId);
-    setViewMode("server");
-    setActiveServerId(serverId);
-    setActiveChannelId(joined?.channels[0]?.id || null);
+    setServerFeedback("");
+    try {
+      await api.joinServer(serverId, token);
+      const serversData = await api.listServers(token);
+      const discoverData = await api.discoverServers(token);
+      setServers(serversData.servers);
+      setDiscoverList(discoverData.servers);
+      const joined = serversData.servers.find((s) => s.id === serverId);
+      setViewMode("server");
+      setActiveServerId(serverId);
+      setActiveChannelId(joined?.channels[0]?.id || null);
+      await refreshServerMembers(token, serverId);
+    } catch (err: any) {
+      setServerFeedback(err.message);
+    }
+  }
+
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || !activeServerId || !addMemberUsername.trim()) return;
+    setServerFeedback("");
+    try {
+      const { member } = await api.addServerMember(
+        activeServerId,
+        addMemberUsername.trim(),
+        token
+      );
+      setAddMemberUsername("");
+      setServerFeedback(`@${member.username} adicionado ao servidor!`);
+      await Promise.all([
+        refreshServerMembers(token, activeServerId),
+        api.discoverServers(token).then((d) => setDiscoverList(d.servers)),
+      ]);
+    } catch (err: any) {
+      setServerFeedback(err.message);
+    }
   }
 
   async function handleCreateChannel(e: React.FormEvent) {
     e.preventDefault();
     if (!token || !activeServerId || newChannelName.trim().length < 2) return;
-    const { channel } = await api.createChannel(activeServerId, newChannelName.trim(), token);
-    setNewChannelName("");
-    await refreshAll(token);
-    setActiveChannelId(channel.id);
+    setServerFeedback("");
+    try {
+      const { channel } = await api.createChannel(activeServerId, newChannelName.trim(), token);
+      setNewChannelName("");
+      await refreshAll(token);
+      setActiveChannelId(channel.id);
+    } catch (err: any) {
+      setServerFeedback(err.message);
+    }
   }
 
   function handleSendMessage(e: React.FormEvent) {
@@ -497,7 +553,7 @@ export function App() {
       style={{
         height: "100vh",
         display: "grid",
-        gridTemplateColumns: "72px 280px 1fr 220px",
+        gridTemplateColumns: "72px 280px 1fr 250px",
         background: "#313338",
         color: "#f2f3f5",
         fontFamily: "system-ui, sans-serif",
@@ -550,6 +606,7 @@ export function App() {
                 setViewMode("server");
                 setActiveServerId(srv.id);
                 setActiveChannelId(srv.channels[0]?.id || null);
+                setServerFeedback("");
               }}
               title={srv.name}
               style={{
@@ -605,7 +662,7 @@ export function App() {
         </form>
       </nav>
 
-      {/* Faixa 2: Amigos/DMs OU Canais do Servidor */}
+      {/* Faixa 2: Amigos/DMs OU Canais e Ações do Servidor */}
       <aside
         style={{
           background: "#2b2d31",
@@ -745,7 +802,15 @@ export function App() {
             </div>
 
             {socialFeedback && (
-              <div style={{ fontSize: 12, color: "#a5b4fc", background: "#1e1f22", padding: 7, borderRadius: 6 }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "#a5b4fc",
+                  background: "#1e1f22",
+                  padding: 7,
+                  borderRadius: 6,
+                }}
+              >
                 {socialFeedback}
               </div>
             )}
@@ -824,7 +889,12 @@ export function App() {
                   >
                     <div>
                       <div>{f.display_name}</div>
-                      <div style={{ fontSize: 11, color: f.status === "online" ? "#23a559" : "#949ba4" }}>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: f.status === "online" ? "#23a559" : "#949ba4",
+                        }}
+                      >
                         @{f.username} · {f.status}
                       </div>
                     </div>
@@ -908,36 +978,83 @@ export function App() {
             </div>
 
             {activeServer && (
-              <form onSubmit={handleCreateChannel} style={{ display: "flex", gap: 6 }}>
-                <input
-                  value={newChannelName}
-                  onChange={(e) => setNewChannelName(e.target.value)}
-                  placeholder="novo-canal"
-                  style={{
-                    flex: 1,
-                    padding: "6px 8px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#1e1f22",
-                    color: "#fff",
-                    fontSize: 12,
-                  }}
-                />
-                <button
-                  type="submit"
-                  style={{
-                    padding: "6px 9px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#5865f2",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                >
-                  +
-                </button>
-              </form>
+              <>
+                <form onSubmit={handleCreateChannel} style={{ display: "flex", gap: 6 }}>
+                  <input
+                    value={newChannelName}
+                    onChange={(e) => setNewChannelName(e.target.value)}
+                    placeholder="novo-canal"
+                    style={{
+                      flex: 1,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#1e1f22",
+                      color: "#fff",
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      padding: "6px 9px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#5865f2",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 12,
+                    }}
+                  >
+                    + Canal
+                  </button>
+                </form>
+
+                <form onSubmit={handleAddMember} style={{ display: "flex", gap: 6 }}>
+                  <input
+                    value={addMemberUsername}
+                    onChange={(e) => setAddMemberUsername(e.target.value)}
+                    placeholder="Add @username ao srv"
+                    style={{
+                      flex: 1,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#1e1f22",
+                      color: "#fff",
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      padding: "6px 9px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#23a559",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 12,
+                    }}
+                  >
+                    Add Membro
+                  </button>
+                </form>
+              </>
+            )}
+
+            {serverFeedback && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "#a5b4fc",
+                  background: "#1e1f22",
+                  padding: 7,
+                  borderRadius: 6,
+                }}
+              >
+                {serverFeedback}
+              </div>
             )}
 
             <div>
@@ -1134,10 +1251,11 @@ export function App() {
           background: "#2b2d31",
           borderLeft: "1px solid #1e1f22",
           padding: 14,
+          overflowY: "auto",
         }}
       >
         <div style={{ fontSize: 12, fontWeight: 700, color: "#949ba4", marginBottom: 10 }}>
-          {viewMode === "dm" ? "PARTICIPANTES" : "SOBRE O CANAL"}
+          {viewMode === "dm" ? "PARTICIPANTES" : "SOBRE O CANAL E MEMBROS"}
         </div>
         {viewMode === "dm" ? (
           !activeDm ? (
@@ -1153,10 +1271,56 @@ export function App() {
             </div>
           )
         ) : activeChannel ? (
-          <div style={{ fontSize: 13, color: "#dbdee1" }}>
-            <div>Canal de texto: #{activeChannel.name}</div>
-            <div style={{ fontSize: 12, color: "#949ba4", marginTop: 4 }}>
-              Servidor: {activeServer?.name}
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ fontSize: 13, color: "#dbdee1" }}>
+              <div>Canal de texto: #{activeChannel.name}</div>
+              <div style={{ fontSize: 12, color: "#949ba4", marginTop: 4 }}>
+                Servidor: {activeServer?.name}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#949ba4", marginBottom: 8 }}>
+                MEMBROS ({serverMembers.length})
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {serverMembers.map((member) => {
+                  const isOnline = member.status === "online";
+                  return (
+                    <div
+                      key={member.id}
+                      style={{
+                        background: "#1e1f22",
+                        padding: "7px 9px",
+                        borderRadius: 6,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: 12,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600 }}>
+                          {member.display_name}{" "}
+                          {member.role === "owner" && (
+                            <span style={{ fontSize: 10, color: "#f59e0b" }}>· dono</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#949ba4" }}>@{member.username}</div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: isOnline ? "#23a559" : "#949ba4",
+                        }}
+                      >
+                        {isOnline ? "online" : member.status}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : (

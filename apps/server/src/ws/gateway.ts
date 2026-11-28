@@ -33,24 +33,34 @@ export function sendToUser(userId: string, payload: unknown) {
   }
 }
 
-export async function getAcceptedFriendIds(userId: string): Promise<string[]> {
+export async function getPresenceRecipientIds(userId: string): Promise<string[]> {
   const res = await pool.query(
-    `SELECT CASE
-              WHEN requester_id = $1 THEN addressee_id
-              ELSE requester_id
-            END AS friend_id
-     FROM friendships
-     WHERE status = 'accepted'
-       AND (requester_id = $1 OR addressee_id = $1)`,
+    `SELECT DISTINCT recipient_id
+     FROM (
+       SELECT CASE
+                WHEN requester_id = $1 THEN addressee_id
+                ELSE requester_id
+              END AS recipient_id
+       FROM friendships
+       WHERE status = 'accepted'
+         AND (requester_id = $1 OR addressee_id = $1)
+
+       UNION
+
+       SELECT sm2.user_id AS recipient_id
+       FROM server_members sm1
+       JOIN server_members sm2 ON sm2.server_id = sm1.server_id
+       WHERE sm1.user_id = $1 AND sm2.user_id <> $1
+     ) recipients`,
     [userId]
   );
-  return res.rows.map((r) => r.friend_id as string);
+  return res.rows.map((r) => r.recipient_id as string);
 }
 
 export async function broadcastPresence(userId: string, status: "online" | "offline") {
-  const friendIds = await getAcceptedFriendIds(userId);
-  for (const friendId of friendIds) {
-    sendToUser(friendId, {
+  const recipientIds = await getPresenceRecipientIds(userId);
+  for (const recipientId of recipientIds) {
+    sendToUser(recipientId, {
       type: "presence:update",
       data: { userId, status },
     });
