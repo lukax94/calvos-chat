@@ -1,5 +1,9 @@
 ﻿import { FastifyInstance } from "fastify";
 import { pool } from "../db/pool.js";
+import {
+  broadcastChannelMessageDeleted,
+  broadcastChannelMessageUpdated,
+} from "../ws/gateway.js";
 
 async function requireAuth(request: any, reply: any) {
   try {
@@ -327,4 +331,105 @@ export async function serversRoutes(app: FastifyInstance) {
       return { messages: msgs.rows.reverse() };
     }
   );
+
+  // Edita mensagem de um canal de texto (apenas o autor)
+  app.patch<{
+    Params: { channelId: string; messageId: string };
+    Body: { content: string };
+  }>("/channels/:channelId/messages/:messageId", async (request, reply) => {
+    const userId = (request.user as { sub: string }).sub;
+    const { channelId, messageId } = request.params;
+    const content = request.body.content?.trim();
+
+    if (!content) {
+      return reply.status(400).send({ error: "O conteúdo da mensagem não pode ser vazio." });
+    }
+
+    const accessCheck = await pool.query(
+      `SELECT c.id
+       FROM channels c
+       JOIN server_members sm ON sm.server_id = c.server_id
+       WHERE c.id = $1 AND sm.user_id = $2`,
+      [channelId, userId]
+    );
+
+    if (accessCheck.rowCount === 0) {
+      return reply.status(403).send({ error: "Acesso negado a este canal." });
+    }
+
+    const msgRes = await pool.query(
+      `SELECT id, author_id FROM channel_messages WHERE id = $1 AND channel_id = $2`,
+      [messageId, channelId]
+    );
+
+    const existing = msgRes.rows[0];
+    if (!existing) {
+      return reply.status(404).send({ error: "Mensagem não encontrada." });
+    }
+
+    if (existing.author_id !== userId) {
+      return reply.status(403).send({ error: "Você só pode editar as próprias mensagens." });
+    }
+
+    const updatedRes = await pool.query(
+      `UPDATE channel_messages
+       SET content = $1, edited_at = NOW()
+       WHERE id = $2 AND channel_id = $3
+       RETURNING id, channel_id, author_id, content, edited_at, created_at`,
+      [content, messageId, channelId]
+    );
+
+    const updatedMessage = updatedRes.rows[0];
+
+    broadcastChannelMessageUpdated(channelId, {
+      id: updatedMessage.id,
+      content: updatedMessage.content,
+      edited_at: updatedMessage.edited_at,
+    });
+
+    return { message: updatedMessage };
+  });
+
+  // Exclui mensagem de um canal de texto (apenas o autor)
+  app.delete<{
+    Params: { channelId: string; messageId: string };
+  }>("/channels/:channelId/messages/:messageId", async (request, reply) => {
+    const userId = (request.user as { sub: string }).sub;
+    const { channelId, messageId } = request.params;
+
+    const accessCheck = await pool.query(
+      `SELECT c.id
+       FROM channels c
+       JOIN server_members sm ON sm.server_id = c.server_id
+       WHERE c.id = $1 AND sm.user_id = $2`,
+      [channelId, userId]
+    );
+
+    if (accessCheck.rowCount === 0) {
+      return reply.status(403).send({ error: "Acesso negado a este canal." });
+    }
+
+    const msgRes = await pool.query(
+      `SELECT id, author_id FROM channel_messages WHERE id = $1 AND channel_id = $2`,
+      [messageId, channelId]
+    );
+
+    const existing = msgRes.rows[0];
+    if (!existing) {
+      return reply.status(404).send({ error: "Mensagem não encontrada." });
+    }
+
+    if (existing.author_id !== userId) {
+      return reply.status(403).send({ error: "Você só pode excluir as próprias mensagens." });
+    }
+
+    await pool.query(
+      `DELETE FROM channel_messages WHERE id = $1 AND channel_id = $2`,
+      [messageId, channelId]
+    );
+
+    broadcastChannelMessageDeleted(channelId, messageId);
+
+    return reply.send({ deleted: true, id: messageId, channelId });
+  });
 }

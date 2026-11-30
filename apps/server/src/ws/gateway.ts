@@ -1,212 +1,238 @@
-﻿import { FastifyInstance } from "fastify";
-import { WebSocket } from "ws";
+﻿import { WebSocket, WebSocketServer } from "ws";
+import { IncomingMessage } from "http";
 import { pool } from "../db/pool.js";
 
-const socketsByUser = new Map<string, Set<WebSocket>>();
+type SocketWithUser = WebSocket & {
+  userId?: string;
+  isAlive?: boolean;
+};
 
-function registerSocket(userId: string, socket: WebSocket) {
-  let set = socketsByUser.get(userId);
+// userId -> conjunto de sockets ativos (permite múltiplas abas/dispositivos)
+const userSockets = new Map<string, Set<SocketWithUser>>();
+
+function addUserSocket(userId: string, ws: SocketWithUser) {
+  let set = userSockets.get(userId);
   if (!set) {
     set = new Set();
-    socketsByUser.set(userId, set);
+    userSockets.set(userId, set);
   }
-  set.add(socket);
+  set.add(ws);
 }
 
-function unregisterSocket(userId: string, socket: WebSocket) {
-  const set = socketsByUser.get(userId);
+function removeUserSocket(userId: string, ws: SocketWithUser) {
+  const set = userSockets.get(userId);
   if (!set) return;
-  set.delete(socket);
+  set.delete(ws);
   if (set.size === 0) {
-    socketsByUser.delete(userId);
+    userSockets.delete(userId);
   }
 }
 
 export function sendToUser(userId: string, payload: unknown) {
-  const set = socketsByUser.get(userId);
-  if (!set) return;
-  const raw = JSON.stringify(payload);
-  for (const ws of set) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(raw);
+  const set = userSockets.get(userId);
+  if (!set || set.size === 0) return;
+
+  const data = JSON.stringify(payload);
+  for (const socket of set) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(data);
     }
   }
 }
 
-export async function getPresenceRecipientIds(userId: string): Promise<string[]> {
+export function broadcastToUsers(userIds: string[], payload: unknown) {
+  const uniqueIds = Array.from(new Set(userIds));
+  for (const uid of uniqueIds) {
+    sendToUser(uid, payload);
+  }
+}
+
+export async function broadcastToChannelMembers(channelId: string, payload: unknown) {
   const res = await pool.query(
-    `SELECT DISTINCT recipient_id
+    `SELECT DISTINCT sm.user_id
+     FROM channels c
+     JOIN server_members sm ON sm.server_id = c.server_id
+     WHERE c.id = $1`,
+    [channelId]
+  );
+  const memberIds = res.rows.map((r: { user_id: string }) => r.user_id);
+  broadcastToUsers(memberIds, payload);
+}
+
+export function broadcastChannelMessageUpdated(
+  channelId: string,
+  message: { id: string; content: string; edited_at: string | Date }
+) {
+  void broadcastToChannelMembers(channelId, {
+    type: "channel:message:updated",
+    channelId,
+    message: {
+      id: message.id,
+      content: message.content,
+      edited_at:
+        message.edited_at instanceof Date
+          ? message.edited_at.toISOString()
+          : message.edited_at,
+    },
+  });
+}
+
+export function broadcastChannelMessageDeleted(channelId: string, messageId: string) {
+  void broadcastToChannelMembers(channelId, {
+    type: "channel:message:deleted",
+    channelId,
+    messageId,
+  });
+}
+
+export function broadcastDmMessageUpdated(
+  participantIds: string[],
+  dmId: string,
+  message: { id: string; content: string; edited_at: string | Date }
+) {
+  broadcastToUsers(participantIds, {
+    type: "dm:message:updated",
+    dmId,
+    message: {
+      id: message.id,
+      content: message.content,
+      edited_at:
+        message.edited_at instanceof Date
+          ? message.edited_at.toISOString()
+          : message.edited_at,
+    },
+  });
+}
+
+export function broadcastDmMessageDeleted(
+  participantIds: string[],
+  dmId: string,
+  messageId: string
+) {
+  broadcastToUsers(participantIds, {
+    type: "dm:message:deleted",
+    dmId,
+    messageId,
+  });
+}
+
+async function getRelatedUserIdsForPresence(userId: string): Promise<string[]> {
+  const res = await pool.query(
+    `SELECT DISTINCT other_id
      FROM (
-       SELECT CASE
-                WHEN requester_id = $1 THEN addressee_id
-                ELSE requester_id
-              END AS recipient_id
+       SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS other_id
        FROM friendships
-       WHERE status = 'accepted'
-         AND (requester_id = $1 OR addressee_id = $1)
-
+       WHERE (user_a = $1 OR user_b = $1) AND status = 'accepted'
        UNION
-
-       SELECT sm2.user_id AS recipient_id
+       SELECT sm2.user_id AS other_id
        FROM server_members sm1
        JOIN server_members sm2 ON sm2.server_id = sm1.server_id
        WHERE sm1.user_id = $1 AND sm2.user_id <> $1
-     ) recipients`,
+     ) sub
+     WHERE other_id IS NOT NULL`,
     [userId]
   );
-  return res.rows.map((r) => r.recipient_id as string);
+
+  return res.rows.map((r: { other_id: string }) => r.other_id);
 }
 
 export async function broadcastPresence(userId: string, status: "online" | "offline") {
-  const recipientIds = await getPresenceRecipientIds(userId);
-  for (const recipientId of recipientIds) {
-    sendToUser(recipientId, {
-      type: "presence:update",
-      data: { userId, status },
-    });
-  }
+  await pool.query(`UPDATE users SET status = $1 WHERE id = $2`, [status, userId]);
+  const targets = await getRelatedUserIdsForPresence(userId);
+  broadcastToUsers(targets, {
+    type: "presence:update",
+    userId,
+    status,
+  });
 }
 
-export async function registerWsGateway(app: FastifyInstance) {
-  app.get("/ws", { websocket: true }, async (socket, request) => {
-    const query = request.query as { token?: string };
-    if (!query?.token) {
-      socket.close(4001, "Token ausente");
+export function setupWebSocketGateway(
+  server: any,
+  verifyToken: (token: string) => { sub: string } | null
+) {
+  const wss = new WebSocketServer({ server, path: "/ws" });
+
+  wss.on("connection", async (ws: SocketWithUser, req: IncomingMessage) => {
+    const url = new URL(req.url || "", `http://${req.headers.host || "localhost"}`);
+    const token = url.searchParams.get("token") || "";
+    const payload = verifyToken(token);
+
+    if (!payload?.sub) {
+      ws.close(4001, "Unauthorized");
       return;
     }
 
-    let userId: string;
-    try {
-      const decoded = app.jwt.verify<{ sub: string }>(query.token);
-      userId = decoded.sub;
-    } catch {
-      socket.close(4002, "Token inválido");
-      return;
-    }
+    const userId = payload.sub;
+    ws.userId = userId;
+    ws.isAlive = true;
 
-    const wasOffline = !socketsByUser.has(userId);
-    registerSocket(userId, socket);
+    const wasOffline = !userSockets.has(userId) || userSockets.get(userId)!.size === 0;
+    addUserSocket(userId, ws);
 
     if (wasOffline) {
-      await pool
-        .query(`UPDATE users SET status = 'online', updated_at = NOW() WHERE id = $1`, [userId])
-        .catch(() => {});
-      await broadcastPresence(userId, "online").catch(() => {});
+      await broadcastPresence(userId, "online");
     }
 
-    sendToUser(userId, { type: "ready", data: { userId, app: "Calvo's Chat" } });
+    ws.on("pong", () => {
+      ws.isAlive = true;
+    });
 
-    socket.on("message", async (rawData) => {
+    ws.on("message", async (raw) => {
       try {
-        const event = JSON.parse(rawData.toString());
-
-        if (event?.type === "dm:send") {
-          const dmChannelId = String(event.dmChannelId || "");
-          const content = String(event.content || "").trim();
-
-          if (!dmChannelId || !content) {
-            socket.send(
-              JSON.stringify({ type: "error", error: "dmChannelId e content são obrigatórios." })
-            );
-            return;
-          }
-
-          const participantsRes = await pool.query(
-            `SELECT user_id FROM dm_participants WHERE dm_channel_id = $1`,
-            [dmChannelId]
-          );
-          const participantIds = participantsRes.rows.map((r) => r.user_id as string);
-
-          if (!participantIds.includes(userId)) {
-            socket.send(
-              JSON.stringify({ type: "error", error: "Você não participa desta DM." })
-            );
-            return;
-          }
-
-          const inserted = await pool.query(
-            `INSERT INTO messages (dm_channel_id, author_id, content)
-             VALUES ($1, $2, $3)
-             RETURNING id, dm_channel_id, author_id, content, edited_at, created_at`,
-            [dmChannelId, userId, content]
-          );
-
-          const message = inserted.rows[0];
-
-          for (const pid of participantIds) {
-            sendToUser(pid, { type: "dm:new", data: message });
-          }
-        } else if (event?.type === "channel:send") {
-          const channelId = String(event.channelId || "");
-          const content = String(event.content || "").trim();
-
-          if (!channelId || !content) {
-            socket.send(
-              JSON.stringify({ type: "error", error: "channelId e content são obrigatórios." })
-            );
-            return;
-          }
-
-          const accessRes = await pool.query(
-            `SELECT c.server_id
-             FROM channels c
-             JOIN server_members sm ON sm.server_id = c.server_id
-             WHERE c.id = $1 AND sm.user_id = $2`,
-            [channelId, userId]
-          );
-
-          const serverId = accessRes.rows[0]?.server_id as string | undefined;
-          if (!serverId) {
-            socket.send(
-              JSON.stringify({ type: "error", error: "Sem acesso a este canal." })
-            );
-            return;
-          }
-
-          const inserted = await pool.query(
-            `INSERT INTO channel_messages (channel_id, author_id, content)
-             VALUES ($1, $2, $3)
-             RETURNING id, channel_id, author_id, content, edited_at, created_at`,
-            [channelId, userId, content]
-          );
-
-          const authorRes = await pool.query(
-            `SELECT username, display_name FROM users WHERE id = $1`,
-            [userId]
-          );
-          const author = authorRes.rows[0];
-
-          const payloadMessage = {
-            ...inserted.rows[0],
-            author_username: author?.username || "usuario",
-            author_display_name: author?.display_name || "Usuário",
-          };
-
-          const membersRes = await pool.query(
-            `SELECT user_id FROM server_members WHERE server_id = $1`,
-            [serverId]
-          );
-
-          for (const m of membersRes.rows) {
-            sendToUser(m.user_id as string, {
-              type: "channel:new",
-              data: { serverId, message: payloadMessage },
-            });
-          }
+        const msg = JSON.parse(raw.toString());
+        if (msg?.type === "ping") {
+          ws.send(JSON.stringify({ type: "pong" }));
         }
       } catch {
-        socket.send(JSON.stringify({ type: "error", error: "Payload JSON inválido." }));
+        // Ignora mensagens malformadas
       }
     });
 
-    socket.on("close", async () => {
-      unregisterSocket(userId, socket);
-      if (!socketsByUser.has(userId)) {
-        await pool
-          .query(`UPDATE users SET status = 'offline', updated_at = NOW() WHERE id = $1`, [userId])
-          .catch(() => {});
-        await broadcastPresence(userId, "offline").catch(() => {});
+    ws.on("close", async () => {
+      removeUserSocket(userId, ws);
+      const stillOnline = userSockets.has(userId) && userSockets.get(userId)!.size > 0;
+      if (!stillOnline) {
+        await broadcastPresence(userId, "offline");
       }
     });
   });
+
+  const interval = setInterval(() => {
+    for (const client of wss.clients) {
+      const sock = client as SocketWithUser;
+      if (sock.isAlive === false) {
+        sock.terminate();
+        continue;
+      }
+      sock.isAlive = false;
+      sock.ping();
+    }
+  }, 30000);
+
+  wss.on("close", () => {
+    clearInterval(interval);
+  });
+
+  return wss;
+}
+// Mantém compatibilidade caso o server.ts chame registerWsGateway(app, ...) ou registerWsGateway(server, verifyToken)
+export async function registerWsGateway(
+  appOrServer: any,
+  verifyToken?: (token: string) => { sub: string } | null
+) {
+  const defaultVerifyToken = (token: string) => {
+    try {
+      if (typeof appOrServer?.jwt?.verify === "function") {
+        return appOrServer.jwt.verify(token) as { sub: string };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const httpServer = appOrServer?.server ?? appOrServer;
+  const verifier = verifyToken ?? defaultVerifyToken;
+
+  return setupWebSocketGateway(httpServer, verifier);
 }
