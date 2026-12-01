@@ -9,11 +9,13 @@ export type UserProfile = {
   status?: "online" | "offline";
 };
 
+export type ChannelType = "text" | "voice";
+
 export type ChannelItem = {
   id: string;
   server_id: string;
   name: string;
-  type: string;
+  type: ChannelType | string;
 };
 
 export type ServerItem = {
@@ -23,12 +25,15 @@ export type ServerItem = {
   owner_id: string;
   created_at: string;
   role?: string;
+  temp_ban_reason?: string | null;
+  temp_ban_expires_at?: string | null;
   channels: ChannelItem[];
 };
 
 export type DiscoverServerItem = {
   id: string;
   name: string;
+  icon_url?: string | null;
   owner_id?: string;
   member_count: number;
   is_member: boolean;
@@ -42,6 +47,18 @@ export type ServerMemberItem = {
   status: "online" | "offline";
   role: string;
   joined_at: string;
+};
+
+export type ServerBanItem = {
+  id: string;
+  server_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string | null;
+  reason?: string | null;
+  expires_at?: string | null;
+  created_at: string;
 };
 
 export type DmParticipant = {
@@ -69,6 +86,7 @@ export type FriendItem = {
   id?: string;
   username: string;
   display_name: string;
+  avatar_url?: string | null;
   status?: "online" | "offline";
 };
 
@@ -138,6 +156,17 @@ export async function fetchMe(token: string) {
   return apiFetch<{ user: UserProfile }>("/auth/me", {}, token);
 }
 
+export async function updateAvatar(avatarUrl: string | null, token: string) {
+  return apiFetch<{ user: UserProfile }>(
+    "/users/me/avatar",
+    {
+      method: "PATCH",
+      body: JSON.stringify({ avatarUrl }),
+    },
+    token
+  );
+}
+
 export async function fetchFriends(token: string) {
   return apiFetch<{ friends: FriendItem[]; incoming: FriendItem[] }>("/friends", {}, token);
 }
@@ -196,12 +225,27 @@ export async function discoverServers(token: string) {
   return apiFetch<{ servers: DiscoverServerItem[] }>("/servers/discover", {}, token);
 }
 
-export async function createServer(token: string, name: string, iconUrl?: string) {
+export async function createServer(token: string, name: string, iconUrl?: string | null) {
   return apiFetch<{ server: ServerItem }>(
     "/servers",
     {
       method: "POST",
       body: JSON.stringify({ name, iconUrl }),
+    },
+    token
+  );
+}
+
+export async function updateServerSettings(
+  token: string,
+  serverId: string,
+  payload: { name?: string; iconUrl?: string | null }
+) {
+  return apiFetch<{ server: ServerItem }>(
+    `/servers/${encodeURIComponent(serverId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     },
     token
   );
@@ -215,13 +259,42 @@ export async function joinServer(serverId: string, token: string) {
   );
 }
 
-export async function createChannel(token: string, serverId: string, name: string) {
+export async function createChannel(
+  token: string,
+  serverId: string,
+  name: string,
+  type: ChannelType = "text"
+) {
   return apiFetch<{ channel: ChannelItem }>(
     `/servers/${encodeURIComponent(serverId)}/channels`,
     {
       method: "POST",
+      body: JSON.stringify({ name, type }),
+    },
+    token
+  );
+}
+
+export async function updateChannelName(
+  token: string,
+  serverId: string,
+  channelId: string,
+  name: string
+) {
+  return apiFetch<{ channel: ChannelItem }>(
+    `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+    {
+      method: "PATCH",
       body: JSON.stringify({ name }),
     },
+    token
+  );
+}
+
+export async function deleteChannel(token: string, serverId: string, channelId: string) {
+  return apiFetch<{ deleted: boolean; channelId: string }>(
+    `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+    { method: "DELETE" },
     token
   );
 }
@@ -245,6 +318,37 @@ export async function addServerMember(
       method: "POST",
       body: JSON.stringify(payload),
     },
+    token
+  );
+}
+
+export async function fetchServerBans(token: string, serverId: string) {
+  return apiFetch<{ bans: ServerBanItem[] }>(
+    `/servers/${encodeURIComponent(serverId)}/bans`,
+    {},
+    token
+  );
+}
+
+export async function banServerMember(
+  token: string,
+  serverId: string,
+  payload: { targetUserId: string; reason?: string | null; durationMinutes?: number | null }
+) {
+  return apiFetch<{ ban: ServerBanItem }>(
+    `/servers/${encodeURIComponent(serverId)}/bans`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function unbanServerMember(token: string, serverId: string, userId: string) {
+  return apiFetch<{ unbanned: boolean }>(
+    `/servers/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
     token
   );
 }
@@ -332,11 +436,44 @@ export async function deleteDmMessage(token: string, dmId: string, messageId: st
   );
 }
 
+export async function deleteServer(token: string, serverId: string) {
+  return apiFetch<{ deleted: boolean; serverId: string }>(
+    `/servers/${encodeURIComponent(serverId)}`,
+    { method: "DELETE" },
+    token
+  );
+}
+
+export async function leaveServer(token: string, serverId: string) {
+  return apiFetch<{ left: boolean; serverId: string }>(
+    `/servers/${encodeURIComponent(serverId)}/leave`,
+    { method: "POST" },
+    token
+  );
+}
+
+export async function updateServerMemberRole(
+  token: string,
+  serverId: string,
+  userId: string,
+  role: "admin" | "moderator" | "member"
+) {
+  return apiFetch<{ member: ServerMemberItem }>(
+    `/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/role`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+    token
+  );
+}
+
 export const api = {
   login: (payload: { email: string; password: string }) =>
     loginUser(payload.email, payload.password),
   register: registerUser,
   me: fetchMe,
+  updateAvatar: (avatarUrl: string | null, token: string) => updateAvatar(avatarUrl, token),
   getFriends: fetchFriends,
   sendFriendRequest,
   acceptFriendRequest,
@@ -351,17 +488,43 @@ export const api = {
     deleteDmMessage(token, dmId, messageId),
   listServers: fetchServers,
   discoverServers,
-  createServer: (name: string, token: string) => createServer(token, name),
+  createServer: (name: string, token: string, iconUrl?: string | null) =>
+    createServer(token, name, iconUrl),
+  updateServerSettings: (
+    serverId: string,
+    payload: { name?: string; iconUrl?: string | null },
+    token: string
+  ) => updateServerSettings(token, serverId, payload),
   joinServer,
   getServerMembers: (serverId: string, token: string) => fetchServerMembers(token, serverId),
   addServerMember: (serverId: string, username: string, token: string) =>
     addServerMember(token, serverId, { username }),
-  createChannel: (serverId: string, name: string, token: string) =>
-    createChannel(token, serverId, name),
+  createChannel: (serverId: string, name: string, token: string, type: ChannelType = "text") =>
+    createChannel(token, serverId, name, type),
+  updateChannelName: (serverId: string, channelId: string, name: string, token: string) =>
+    updateChannelName(token, serverId, channelId, name),
+  deleteChannel: (serverId: string, channelId: string, token: string) =>
+    deleteChannel(token, serverId, channelId),
+  getServerBans: (serverId: string, token: string) => fetchServerBans(token, serverId),
+  banServerMember: (
+    serverId: string,
+    payload: { targetUserId: string; reason?: string | null; durationMinutes?: number | null },
+    token: string
+  ) => banServerMember(token, serverId, payload),
+  unbanServerMember: (serverId: string, userId: string, token: string) =>
+    unbanServerMember(token, serverId, userId),
   getChannelMessages: (channelId: string, token: string) =>
     fetchChannelMessages(token, channelId),
   editChannelMessage: (channelId: string, messageId: string, content: string, token: string) =>
     editChannelMessage(token, channelId, messageId, content),
   deleteChannelMessage: (channelId: string, messageId: string, token: string) =>
     deleteChannelMessage(token, channelId, messageId),
+  deleteServer: (serverId: string, token: string) => deleteServer(token, serverId),
+  leaveServer: (serverId: string, token: string) => leaveServer(token, serverId),
+  updateServerMemberRole: (
+    serverId: string,
+    userId: string,
+    role: "admin" | "moderator" | "member",
+    token: string
+  ) => updateServerMemberRole(token, serverId, userId, role),
 };
