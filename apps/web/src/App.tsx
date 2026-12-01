@@ -89,6 +89,16 @@ interface TempBanInfo {
   expiresAt: string;
 }
 
+interface VoiceStageTile {
+  key: string;
+  userId: string;
+  label: string;
+  isLocal: boolean;
+  stream: MediaStream | null;
+  isVideo: boolean;
+  badgeText?: string;
+}
+
 type HiddenMessagesMap = Record<string, Record<string, string[]>>;
 type AvatarsMap = Record<string, string>;
 
@@ -97,6 +107,7 @@ interface PersistedNavState {
   activeDmId?: string | null;
   activeServerId?: string | null;
   activeChannelId?: string | null;
+  activeVoiceChannelId?: string | null;
 }
 
 function formatRemainingDuration(expiresAtIso: string, nowMs: number): string {
@@ -255,7 +266,11 @@ function VoiceParticipantCard({
 
   useEffect(() => {
     const el = mediaRef.current;
-    if (!el || !stream) return;
+    if (!el) return;
+    if (!stream || !isVideo) {
+      el.srcObject = null;
+      return;
+    }
     el.srcObject = stream;
     void el.play().catch(() => {});
   }, [stream, isVideo]);
@@ -347,25 +362,22 @@ function VoiceParticipantCard({
           }}
         />
       ) : (
-        <>
-          {stream && <audio ref={mediaRef} autoPlay playsInline muted />}
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 8,
-              padding: 16,
-            }}
-          >
-            <AvatarBadge
-              src={avatarSrc}
-              label={label}
-              size={isCardFullscreen || spotlight ? 92 : 72}
-              speaking={speaking}
-            />
-          </div>
-        </>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 8,
+            padding: 16,
+          }}
+        >
+          <AvatarBadge
+            src={avatarSrc}
+            label={label}
+            size={isCardFullscreen || spotlight ? 92 : 72}
+            speaking={speaking}
+          />
+        </div>
       )}
 
       <div
@@ -758,7 +770,14 @@ export function App() {
   const [isScreenShareMenuOpen, setIsScreenShareMenuOpen] = useState(false);
   const [screenShareRes, setScreenShareRes] = useState<"1080p" | "720p" | "480p">("720p");
   const [screenShareFps, setScreenShareFps] = useState<15 | 30 | 60>(30);
-  const [spotlightUserId, setSpotlightUserId] = useState<string | null>(null);
+  const [spotlightTileKey, setSpotlightTileKey] = useState<string | null>(null);
+
+  const [persistedVoiceChannelId, setPersistedVoiceChannelId] = useState<string | null>(
+    initialNav.activeVoiceChannelId ?? null
+  );
+  const persistedVoiceChannelIdRef = useRef<string | null>(initialNav.activeVoiceChannelId ?? null);
+  persistedVoiceChannelIdRef.current = persistedVoiceChannelId;
+  const silentVoiceSyncRef = useRef(false);
 
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
   const [participantMenu, setParticipantMenu] = useState<ParticipantContextMenuState | null>(null);
@@ -824,6 +843,9 @@ export function App() {
   const [dmMessages, setDmMessages] = useState<ChatMessage[]>([]);
 
   const [servers, setServers] = useState<ServerItem[]>([]);
+  const serversRef = useRef<ServerItem[]>([]);
+  serversRef.current = servers;
+
   const [serverMembers, setServerMembers] = useState<ServerMemberItem[]>([]);
   const [activeServerId, setActiveServerId] = useState<string | null>(
     initialNav.activeServerId ?? null
@@ -868,11 +890,20 @@ export function App() {
   const voiceChatEndRef = useRef<HTMLDivElement | null>(null);
 
   const mediaDevices = useMediaDevices();
-  const call = useWebRtcCall(me?.id, mediaDevices.prefs);
+  const call = useWebRtcCall(me?.id, mediaDevices.prefs) as ReturnType<typeof useWebRtcCall> & {
+    cameraStream?: MediaStream | null;
+    screenStream?: MediaStream | null;
+  };
   const sounds = useSoundEffects({
     enabled: !call.audioMuted,
     isRinging: Boolean(call.incomingCall && !call.session),
   });
+
+  useEffect(() => {
+    if (call.session?.scope === "voice") {
+      setPersistedVoiceChannelId(call.session.targetId);
+    }
+  }, [call.session]);
 
   function handleToggleMicWithSound() {
     const nextMuted = !call.micMuted;
@@ -1026,12 +1057,13 @@ export function App() {
         activeDmId,
         activeServerId,
         activeChannelId,
+        activeVoiceChannelId: persistedVoiceChannelId,
       };
       sessionStorage.setItem(SESSION_NAV_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignora erro de quota do sessionStorage
     }
-  }, [viewMode, activeDmId, activeServerId, activeChannelId]);
+  }, [viewMode, activeDmId, activeServerId, activeChannelId, persistedVoiceChannelId]);
 
   useEffect(() => {
     if (!isAddFriendModalOpen || !token) return;
@@ -1259,14 +1291,153 @@ export function App() {
     return Array.from(baseIds);
   }, [activeVoiceChannelId, call.session?.targetId, me?.id, voiceParticipantsByChannel]);
 
-  const effectiveSpotlightId =
-    spotlightUserId && voiceStageParticipants.includes(spotlightUserId)
-      ? spotlightUserId
-      : null;
+  const voiceStageTiles = useMemo<VoiceStageTile[]>(() => {
+    const tiles: VoiceStageTile[] = [];
 
-  const secondaryParticipants = effectiveSpotlightId
-    ? voiceStageParticipants.filter((id) => id !== effectiveSpotlightId)
-    : [];
+    for (const uid of voiceStageParticipants) {
+      const isLocal = uid === me?.id;
+      const baseLabel = getPeerLabel(uid);
+
+      if (isLocal) {
+        const camTracks =
+          call.cameraStream?.getVideoTracks().filter((t) => t.readyState === "live" && t.enabled) ||
+          [];
+        const scrTracks =
+          call.screenStream?.getVideoTracks().filter((t) => t.readyState === "live" && t.enabled) ||
+          [];
+
+        const hasCam = call.cameraEnabled && camTracks.length > 0;
+        const hasScr = call.screenSharing && scrTracks.length > 0;
+
+        if (hasCam && hasScr) {
+          tiles.push({
+            key: `${uid}:camera`,
+            userId: uid,
+            label: `${baseLabel} · Câmera`,
+            isLocal: true,
+            stream: new MediaStream(camTracks),
+            isVideo: true,
+            badgeText: "CÂMERA",
+          });
+          tiles.push({
+            key: `${uid}:screen`,
+            userId: uid,
+            label: `${baseLabel} · Tela`,
+            isLocal: true,
+            stream: new MediaStream(scrTracks),
+            isVideo: true,
+            badgeText: "TELA",
+          });
+        } else if (hasScr) {
+          tiles.push({
+            key: `${uid}:main`,
+            userId: uid,
+            label: baseLabel,
+            isLocal: true,
+            stream: new MediaStream(scrTracks),
+            isVideo: true,
+            badgeText: "TELA",
+          });
+        } else if (hasCam) {
+          tiles.push({
+            key: `${uid}:main`,
+            userId: uid,
+            label: baseLabel,
+            isLocal: true,
+            stream: new MediaStream(camTracks),
+            isVideo: true,
+            badgeText: "CÂMERA",
+          });
+        } else {
+          tiles.push({
+            key: `${uid}:main`,
+            userId: uid,
+            label: baseLabel,
+            isLocal: true,
+            stream: call.localStream,
+            isVideo: false,
+            badgeText: speakingUserIds.has(uid) ? "FALANDO" : undefined,
+          });
+        }
+      } else {
+        const peerEntries = call.remotePeers.filter((p) => p.userId === uid);
+        const allVideoTracks: MediaStreamTrack[] = [];
+        for (const pe of peerEntries) {
+          for (const vt of pe.stream.getVideoTracks()) {
+            if (
+              vt.readyState === "live" &&
+              !vt.muted &&
+              !allVideoTracks.some((x) => x.id === vt.id)
+            ) {
+              allVideoTracks.push(vt);
+            }
+          }
+        }
+
+        if (allVideoTracks.length >= 2) {
+          allVideoTracks.forEach((track, idx) => {
+            const isScreenLike =
+              /screen|window|display|monitor/i.test(track.label || "") || idx === 1;
+            tiles.push({
+              key: `${uid}:vid:${track.id}`,
+              userId: uid,
+              label: `${baseLabel} · ${isScreenLike ? "Tela" : "Câmera"}`,
+              isLocal: false,
+              stream: new MediaStream([track]),
+              isVideo: true,
+              badgeText: isScreenLike ? "TELA" : "CÂMERA",
+            });
+          });
+        } else if (allVideoTracks.length === 1) {
+          const vt = allVideoTracks[0];
+          const isScreenLike = /screen|window|display|monitor/i.test(vt.label || "");
+          tiles.push({
+            key: `${uid}:main`,
+            userId: uid,
+            label: baseLabel,
+            isLocal: false,
+            stream: new MediaStream([vt]),
+            isVideo: true,
+            badgeText: isScreenLike ? "TELA" : "VÍDEO",
+          });
+        } else {
+          tiles.push({
+            key: `${uid}:main`,
+            userId: uid,
+            label: baseLabel,
+            isLocal: false,
+            stream: peerEntries[0]?.stream || null,
+            isVideo: false,
+            badgeText: speakingUserIds.has(uid) ? "FALANDO" : undefined,
+          });
+        }
+      }
+    }
+
+    return tiles;
+  }, [
+    call.cameraEnabled,
+    call.cameraStream,
+    call.localStream,
+    call.remotePeers,
+    call.screenSharing,
+    call.screenStream,
+    me?.display_name,
+    me?.id,
+    me?.username,
+    speakingUserIds,
+    voiceStageParticipants,
+  ]);
+
+  const effectiveSpotlightTile = useMemo(() => {
+    if (!spotlightTileKey) return null;
+    return voiceStageTiles.find((t) => t.key === spotlightTileKey) || null;
+  }, [spotlightTileKey, voiceStageTiles]);
+
+  const secondaryTiles = useMemo(() => {
+    if (!effectiveSpotlightTile) return [];
+    return voiceStageTiles.filter((t) => t.key !== effectiveSpotlightTile.key);
+  }, [effectiveSpotlightTile, voiceStageTiles]);
 
   function openChannelMenu(e: React.MouseEvent<HTMLElement>, channel: ChannelItem) {
     if (!canManageChannels) return;
@@ -2013,6 +2184,7 @@ export function App() {
       }
     }
     setTempBansByServer(nextTempBans);
+    return listServers;
   }
 
   async function refreshServerMembers(currentToken: string, serverId: string) {
@@ -2030,7 +2202,8 @@ export function App() {
       setMemberContextMenu(null);
       setTempBanDialogServerId(null);
       setIsScreenShareMenuOpen(false);
-      setSpotlightUserId(null);
+      setSpotlightTileKey(null);
+      setPersistedVoiceChannelId(null);
       call.leaveCall();
       chatSocket.disconnect();
       setWsConnected(false);
@@ -2045,7 +2218,27 @@ export function App() {
       .then(async (res) => {
         if (cancelled) return;
         setMe(res.user);
-        await refreshAll(token);
+        const loadedServers = await refreshAll(token);
+
+        const savedVoiceId = persistedVoiceChannelIdRef.current;
+        if (!cancelled && savedVoiceId) {
+          const belongsToServer = loadedServers.some((srv) =>
+            (srv.channels || []).some((ch) => ch.id === savedVoiceId && ch.type === "voice")
+          );
+          if (belongsToServer) {
+            silentVoiceSyncRef.current = true;
+            setActiveChannelId((prev) => prev || savedVoiceId);
+            void call.startCall("voice", savedVoiceId, false).catch(() => {
+              silentVoiceSyncRef.current = false;
+            });
+            window.setTimeout(() => {
+              silentVoiceSyncRef.current = false;
+            }, 1200);
+          } else {
+            setPersistedVoiceChannelId(null);
+          }
+        }
+
         if (!cancelled) {
           chatSocket.connect(token);
         }
@@ -2061,6 +2254,21 @@ export function App() {
 
         if (ev.type === "ready") {
           setWsConnected(true);
+          const savedVoiceId = persistedVoiceChannelIdRef.current;
+          if (savedVoiceId && call.session?.scope !== "voice") {
+            const belongsToServer = serversRef.current.some((srv) =>
+              (srv.channels || []).some((ch) => ch.id === savedVoiceId && ch.type === "voice")
+            );
+            if (belongsToServer) {
+              silentVoiceSyncRef.current = true;
+              void call.startCall("voice", savedVoiceId, false).catch(() => {
+                silentVoiceSyncRef.current = false;
+              });
+              window.setTimeout(() => {
+                silentVoiceSyncRef.current = false;
+              }, 1200);
+            }
+          }
         } else if (ev.type === "user:avatar:updated") {
           const targetUserId = ev.data?.userId ?? ev.userId;
           const nextAvatarUrl = ev.data?.avatar_url ?? ev.data?.avatarUrl ?? null;
@@ -2086,6 +2294,7 @@ export function App() {
             if (activeServerIdRef.current === deletedSrvId) {
               setActiveServerId(null);
               setActiveChannelId(null);
+              setPersistedVoiceChannelId(null);
               setViewMode("dm");
               setIsServerSettingsOpen(false);
               setTempBanDialogServerId(null);
@@ -2156,6 +2365,9 @@ export function App() {
             if (activeChannelIdRef.current === removedChId) {
               setActiveChannelId(null);
             }
+            if (persistedVoiceChannelIdRef.current === removedChId) {
+              setPersistedVoiceChannelId(null);
+            }
           }
         } else if (ev.type === "server:member:temp_banned") {
           const srvId = ev.data?.serverId;
@@ -2170,6 +2382,7 @@ export function App() {
               if (call.session?.scope === "voice") {
                 handleLeaveActiveCall();
               }
+              setPersistedVoiceChannelId(null);
               setActiveChannelId(null);
               setVoiceChatOpen(false);
               setTempBanDialogServerId(srvId);
@@ -2187,6 +2400,7 @@ export function App() {
             if (activeServerIdRef.current === bannedSrvId) {
               setActiveServerId(null);
               setActiveChannelId(null);
+              setPersistedVoiceChannelId(null);
               setIsServerSettingsOpen(false);
               setTempBanDialogServerId(null);
               setViewMode("dm");
@@ -2205,16 +2419,19 @@ export function App() {
           const userIds = Array.isArray(ev.data?.userIds) ? ev.data.userIds : [];
           if (chId) {
             const prevIds = voiceParticipantsRef.current[chId] || [];
-            const joinedSomeone = userIds.some(
+            const joinedOther = userIds.some(
               (id: string) => id !== me?.id && !prevIds.includes(id)
             );
-            const leftSomeone = prevIds.some(
+            const leftOther = prevIds.some(
               (id: string) => id !== me?.id && !userIds.includes(id)
             );
-            if (joinedSomeone) {
-              sounds.playVoiceJoin();
-            } else if (leftSomeone) {
-              sounds.playVoiceLeave();
+
+            if (!silentVoiceSyncRef.current) {
+              if (joinedOther) {
+                sounds.playVoiceJoin();
+              } else if (leftOther) {
+                sounds.playVoiceLeave();
+              }
             }
             setVoiceParticipantsByChannel((prev) => ({ ...prev, [chId]: userIds }));
           }
@@ -2225,6 +2442,7 @@ export function App() {
             removeUserFromVoiceState(me.id, fromCh);
           }
           if (toCh) {
+            setPersistedVoiceChannelId(toCh);
             setActiveChannelId(toCh);
             call.leaveCall();
             void call.startCall("voice", toCh, false);
@@ -2234,11 +2452,12 @@ export function App() {
           if (me?.id) {
             removeUserFromVoiceState(me.id, chId);
           }
+          setPersistedVoiceChannelId(null);
           call.leaveCall();
         } else if (ev.type === "call:ended" && ev.data?.scope === "voice") {
           const leftUserId = ev.data?.fromUserId;
           const chId = ev.data?.targetId;
-          if (leftUserId && leftUserId !== me?.id) {
+          if (leftUserId && leftUserId !== me?.id && !silentVoiceSyncRef.current) {
             sounds.playVoiceLeave();
           }
           if (leftUserId) {
@@ -2375,7 +2594,7 @@ export function App() {
     setVoiceChatChannelId(null);
     setIsServerSettingsOpen(false);
     setBanModal(null);
-    setSpotlightUserId(null);
+    setSpotlightTileKey(null);
     if (!token || !activeServerId || viewMode !== "server") {
       setServerMembers([]);
       return;
@@ -2467,7 +2686,8 @@ export function App() {
     setMemberContextMenu(null);
     setTempBanDialogServerId(null);
     setIsScreenShareMenuOpen(false);
-    setSpotlightUserId(null);
+    setSpotlightTileKey(null);
+    setPersistedVoiceChannelId(null);
     stopCameraPreview();
     call.leaveCall();
     localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -2491,9 +2711,10 @@ export function App() {
   function handleLeaveActiveCall() {
     if (call.session?.scope === "voice" && me?.id) {
       removeUserFromVoiceState(me.id, call.session.targetId);
+      setPersistedVoiceChannelId(null);
     }
     setIsScreenShareMenuOpen(false);
-    setSpotlightUserId(null);
+    setSpotlightTileKey(null);
     call.leaveCall();
   }
 
@@ -2630,10 +2851,12 @@ export function App() {
       return;
     }
     setActiveChannelId(ch.id);
-    setSpotlightUserId(null);
+    setSpotlightTileKey(null);
     if (call.session?.scope === "voice" && call.session.targetId === ch.id) {
       return;
     }
+
+    setPersistedVoiceChannelId(ch.id);
 
     if (me?.id) {
       setVoiceParticipantsByChannel((prev) => {
@@ -2646,6 +2869,7 @@ export function App() {
     try {
       await call.startCall("voice", ch.id, false);
     } catch {
+      setPersistedVoiceChannelId(null);
       if (me?.id) {
         removeUserFromVoiceState(me.id, ch.id);
       }
@@ -2887,7 +3111,7 @@ export function App() {
   const hasLocalVideo =
     Boolean(call.localStream) &&
     (call.cameraEnabled || call.screenSharing) &&
-    call.localStream!.getVideoTracks().length > 0;
+    call.localStream!.getVideoTracks().some((t) => t.readyState === "live" && t.enabled);
 
   const cleanedFriendQuery = friendSearchInput.trim().replace(/^@/, "");
   const menuTargetUserId = participantMenu?.userId || "";
@@ -4082,11 +4306,13 @@ export function App() {
                   ? "Áudio e mic mutados"
                   : call.micMuted
                     ? "Mic mutado"
-                    : call.cameraEnabled
-                      ? "Câmera ativa"
-                      : call.screenSharing
-                        ? `Transmitindo (${screenShareRes} · ${screenShareFps}fps)`
-                        : "Áudio ativo"}
+                    : call.cameraEnabled && call.screenSharing
+                      ? `Câmera + Tela (${screenShareRes} · ${screenShareFps}fps)`
+                      : call.cameraEnabled
+                        ? "Câmera ativa"
+                        : call.screenSharing
+                          ? `Transmitindo (${screenShareRes} · ${screenShareFps}fps)`
+                          : "Áudio ativo"}
               </div>
             </div>
           </button>
@@ -4880,10 +5106,10 @@ export function App() {
           </span>
 
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            {viewMode === "server" && isActiveChannelVoice && effectiveSpotlightId && (
+            {viewMode === "server" && isActiveChannelVoice && effectiveSpotlightTile && (
               <button
                 type="button"
-                onClick={() => setSpotlightUserId(null)}
+                onClick={() => setSpotlightTileKey(null)}
                 style={{
                   background: THEME.surfaceBg,
                   color: THEME.accentInfo,
@@ -5195,7 +5421,9 @@ export function App() {
               )}
 
               {call.remotePeers.map((peer: RemotePeerStream) => {
-                const remoteHasVideo = peer.stream.getVideoTracks().length > 0;
+                const remoteHasVideo = peer.stream
+                  .getVideoTracks()
+                  .some((t) => t.readyState === "live" && !t.muted);
                 return (
                   <VoiceParticipantCard
                     key={peer.userId}
@@ -5430,104 +5658,65 @@ export function App() {
                 gap: 12,
               }}
             >
-              {effectiveSpotlightId ? (
+              {effectiveSpotlightTile ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {(() => {
-                    const uid = effectiveSpotlightId;
-                    const remotePeer = call.remotePeers.find((p) => p.userId === uid);
-                    const isLocal = uid === me?.id;
-                    const stream = isLocal ? call.localStream : remotePeer?.stream || null;
-                    const hasVid = Boolean(
-                      stream &&
-                        stream.getVideoTracks().length > 0 &&
-                        (!isLocal || call.cameraEnabled || call.screenSharing)
-                    );
-                    const isSpeaking = speakingUserIds.has(uid);
+                  <VoiceParticipantCard
+                    key={effectiveSpotlightTile.key}
+                    label={effectiveSpotlightTile.label}
+                    avatarSrc={getAvatarForUser(effectiveSpotlightTile.userId)}
+                    stream={effectiveSpotlightTile.stream}
+                    audioOutputId={mediaDevices.prefs.audioOutputId}
+                    volumePercent={peerVolumes[effectiveSpotlightTile.userId] ?? 100}
+                    muted={effectiveSpotlightTile.isLocal ? true : call.audioMuted}
+                    isLocal={effectiveSpotlightTile.isLocal}
+                    isVideo={effectiveSpotlightTile.isVideo}
+                    speaking={speakingUserIds.has(effectiveSpotlightTile.userId)}
+                    spotlight
+                    badgeText={effectiveSpotlightTile.badgeText}
+                    onClick={() => setSpotlightTileKey(null)}
+                    onContextMenu={(e) =>
+                      !effectiveSpotlightTile.isLocal &&
+                      activeVoiceChannelId &&
+                      openParticipantContextMenu(
+                        e,
+                        effectiveSpotlightTile.userId,
+                        activeVoiceChannelId
+                      )
+                    }
+                  />
 
-                    return (
-                      <VoiceParticipantCard
-                        key={uid}
-                        label={getPeerLabel(uid)}
-                        avatarSrc={getAvatarForUser(uid)}
-                        stream={stream}
-                        audioOutputId={mediaDevices.prefs.audioOutputId}
-                        volumePercent={peerVolumes[uid] ?? 100}
-                        muted={isLocal ? true : call.audioMuted}
-                        isLocal={isLocal}
-                        isVideo={hasVid}
-                        speaking={isSpeaking}
-                        spotlight
-                        badgeText={
-                          isLocal && call.screenSharing
-                            ? "TELA"
-                            : hasVid
-                              ? "VÍDEO"
-                              : isSpeaking
-                                ? "FALANDO"
-                                : undefined
-                        }
-                        onClick={() => setSpotlightUserId(null)}
-                        onContextMenu={(e) =>
-                          !isLocal &&
-                          activeVoiceChannelId &&
-                          openParticipantContextMenu(e, uid, activeVoiceChannelId)
-                        }
-                      />
-                    );
-                  })()}
-
-                  {secondaryParticipants.length > 0 && (
+                  {secondaryTiles.length > 0 && (
                     <div
                       style={{
                         display: "grid",
                         gridTemplateColumns: `repeat(${Math.min(
-                          secondaryParticipants.length,
+                          secondaryTiles.length,
                           4
                         )}, minmax(160px, 1fr))`,
                         gap: 10,
                       }}
                     >
-                      {secondaryParticipants.map((uid) => {
-                        const remotePeer = call.remotePeers.find((p) => p.userId === uid);
-                        const isLocal = uid === me?.id;
-                        const stream = isLocal ? call.localStream : remotePeer?.stream || null;
-                        const hasVid = Boolean(
-                          stream &&
-                            stream.getVideoTracks().length > 0 &&
-                            (!isLocal || call.cameraEnabled || call.screenSharing)
-                        );
-                        const isSpeaking = speakingUserIds.has(uid);
-
-                        return (
-                          <VoiceParticipantCard
-                            key={uid}
-                            label={getPeerLabel(uid)}
-                            avatarSrc={getAvatarForUser(uid)}
-                            stream={stream}
-                            audioOutputId={mediaDevices.prefs.audioOutputId}
-                            volumePercent={peerVolumes[uid] ?? 100}
-                            muted={isLocal ? true : call.audioMuted}
-                            isLocal={isLocal}
-                            isVideo={hasVid}
-                            speaking={isSpeaking}
-                            badgeText={
-                              isLocal && call.screenSharing
-                                ? "TELA"
-                                : hasVid
-                                  ? "VÍDEO"
-                                  : isSpeaking
-                                    ? "FALANDO"
-                                    : undefined
-                            }
-                            onClick={() => setSpotlightUserId(uid)}
-                            onContextMenu={(e) =>
-                              !isLocal &&
-                              activeVoiceChannelId &&
-                              openParticipantContextMenu(e, uid, activeVoiceChannelId)
-                            }
-                          />
-                        );
-                      })}
+                      {secondaryTiles.map((tile) => (
+                        <VoiceParticipantCard
+                          key={tile.key}
+                          label={tile.label}
+                          avatarSrc={getAvatarForUser(tile.userId)}
+                          stream={tile.stream}
+                          audioOutputId={mediaDevices.prefs.audioOutputId}
+                          volumePercent={peerVolumes[tile.userId] ?? 100}
+                          muted={tile.isLocal ? true : call.audioMuted}
+                          isLocal={tile.isLocal}
+                          isVideo={tile.isVideo}
+                          speaking={speakingUserIds.has(tile.userId)}
+                          badgeText={tile.badgeText}
+                          onClick={() => setSpotlightTileKey(tile.key)}
+                          onContextMenu={(e) =>
+                            !tile.isLocal &&
+                            activeVoiceChannelId &&
+                            openParticipantContextMenu(e, tile.userId, activeVoiceChannelId)
+                          }
+                        />
+                      ))}
                     </div>
                   )}
                 </div>
@@ -5536,58 +5725,38 @@ export function App() {
                   style={{
                     display: "grid",
                     gridTemplateColumns:
-                      voiceStageParticipants.length >= 5
+                      voiceStageTiles.length >= 5
                         ? "repeat(3, minmax(220px, 1fr))"
-                        : voiceStageParticipants.length >= 3
+                        : voiceStageTiles.length >= 3
                           ? "repeat(2, minmax(260px, 1fr))"
-                          : voiceStageParticipants.length === 2
+                          : voiceStageTiles.length === 2
                             ? "repeat(2, minmax(260px, 1fr))"
                             : "minmax(300px, 760px)",
                     justifyContent: "center",
                     gap: 14,
                   }}
                 >
-                  {voiceStageParticipants.map((uid) => {
-                    const remotePeer = call.remotePeers.find((p) => p.userId === uid);
-                    const isLocal = uid === me?.id;
-                    const stream = isLocal ? call.localStream : remotePeer?.stream || null;
-                    const hasVid = Boolean(
-                      stream &&
-                        stream.getVideoTracks().length > 0 &&
-                        (!isLocal || call.cameraEnabled || call.screenSharing)
-                    );
-                    const isSpeaking = speakingUserIds.has(uid);
-
-                    return (
-                      <VoiceParticipantCard
-                        key={uid}
-                        label={getPeerLabel(uid)}
-                        avatarSrc={getAvatarForUser(uid)}
-                        stream={stream}
-                        audioOutputId={mediaDevices.prefs.audioOutputId}
-                        volumePercent={peerVolumes[uid] ?? 100}
-                        muted={isLocal ? true : call.audioMuted}
-                        isLocal={isLocal}
-                        isVideo={hasVid}
-                        speaking={isSpeaking}
-                        badgeText={
-                          isLocal && call.screenSharing
-                            ? "TELA"
-                            : hasVid
-                              ? "VÍDEO"
-                              : isSpeaking
-                                ? "FALANDO"
-                                : undefined
-                        }
-                        onClick={() => setSpotlightUserId(uid)}
-                        onContextMenu={(e) =>
-                          !isLocal &&
-                          activeVoiceChannelId &&
-                          openParticipantContextMenu(e, uid, activeVoiceChannelId)
-                        }
-                      />
-                    );
-                  })}
+                  {voiceStageTiles.map((tile) => (
+                    <VoiceParticipantCard
+                      key={tile.key}
+                      label={tile.label}
+                      avatarSrc={getAvatarForUser(tile.userId)}
+                      stream={tile.stream}
+                      audioOutputId={mediaDevices.prefs.audioOutputId}
+                      volumePercent={peerVolumes[tile.userId] ?? 100}
+                      muted={tile.isLocal ? true : call.audioMuted}
+                      isLocal={tile.isLocal}
+                      isVideo={tile.isVideo}
+                      speaking={speakingUserIds.has(tile.userId)}
+                      badgeText={tile.badgeText}
+                      onClick={() => setSpotlightTileKey(tile.key)}
+                      onContextMenu={(e) =>
+                        !tile.isLocal &&
+                        activeVoiceChannelId &&
+                        openParticipantContextMenu(e, tile.userId, activeVoiceChannelId)
+                      }
+                    />
+                  ))}
                 </div>
               )}
 
