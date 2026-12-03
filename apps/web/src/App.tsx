@@ -1017,7 +1017,6 @@ export function App() {
       : `${railWidth} ${sidebarCol} ${mainCol}`;
   }, [isCompact, isNarrow, isVoiceChatReplacingMembers, showRightColumn]);
 
-  // Mantém a reação de fala funcionando mesmo após mutar e desmutar a saída de áudio
   const audioActivityEntries = useMemo(() => {
     const list: Array<{ userId: string; stream: MediaStream | null; muted?: boolean }> = [];
     if (me?.id && call.session) {
@@ -1157,7 +1156,7 @@ export function App() {
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setModalFriendFeedback(getErrorMessage(err, "Erro ao buscar usuários."));
+          setModalFriendFeedback(getErrorMessage(err, "Erro ao buscar utilizadores."));
         })
         .finally(() => {
           if (!cancelled) setIsSearchingUsers(false);
@@ -1669,9 +1668,9 @@ export function App() {
       setServers((prev) =>
         prev.map((srv) => (srv.id === server.id ? { ...srv, ...server } : srv))
       );
-      setServerSettingsFeedback("Configurações do servidor salvas!");
+      setServerSettingsFeedback("Configurações do servidor guardadas!");
     } catch (err: unknown) {
-      setServerSettingsFeedback(getErrorMessage(err, "Erro ao salvar servidor."));
+      setServerSettingsFeedback(getErrorMessage(err, "Erro ao guardar servidor."));
     } finally {
       setSavingServerSettings(false);
     }
@@ -1680,7 +1679,7 @@ export function App() {
   async function handleDeleteCurrentServer() {
     if (!token || !activeServer || !isServerOwner) return;
     const confirmed = window.confirm(
-      `Tem certeza de que deseja excluir permanentemente o servidor "${activeServer.name}"? Todos os canais e mensagens serão apagados.`
+      `Tem a certeza de que pretende eliminar permanentemente o servidor "${activeServer.name}"? Todos os canais e mensagens serão apagados.`
     );
     if (!confirmed) return;
 
@@ -1694,13 +1693,13 @@ export function App() {
       setViewMode("dm");
       call.leaveCall();
     } catch (err: unknown) {
-      setServerSettingsFeedback(getErrorMessage(err, "Erro ao excluir servidor."));
+      setServerSettingsFeedback(getErrorMessage(err, "Erro ao eliminar servidor."));
     }
   }
 
   async function handleLeaveCurrentServer() {
     if (!token || !activeServer || isServerOwner) return;
-    const confirmed = window.confirm(`Deseja realmente sair do servidor "${activeServer.name}"?`);
+    const confirmed = window.confirm(`Deseja mesmo sair do servidor "${activeServer.name}"?`);
     if (!confirmed) return;
 
     const targetServerId = activeServer.id;
@@ -1803,10 +1802,10 @@ export function App() {
         next.add(targetUserId);
         return next;
       });
-      setParticipantActionFeedback(`Solicitação enviada para @${uname}.`);
+      setParticipantActionFeedback(`Pedido enviado para @${uname}.`);
       setTimeout(() => setParticipantMenu(null), 650);
     } catch (err: unknown) {
-      setParticipantActionFeedback(getErrorMessage(err, "Erro ao enviar solicitação."));
+      setParticipantActionFeedback(getErrorMessage(err, "Erro ao enviar pedido."));
     }
   }
 
@@ -1830,7 +1829,7 @@ export function App() {
       });
       setParticipantMenu(null);
     } catch (err: unknown) {
-      setParticipantActionFeedback(getErrorMessage(err, "Erro ao mover usuário."));
+      setParticipantActionFeedback(getErrorMessage(err, "Erro ao mover utilizador."));
     }
   }
 
@@ -1920,7 +1919,7 @@ export function App() {
 
   function getPeerLabel(peerId: string) {
     if (peerId === me?.id) return `${me.display_name || me.username} (você)`;
-    return memberNameById.get(peerId) || `Usuário ${peerId.slice(0, 6)}`;
+    return memberNameById.get(peerId) || `Utilizador ${peerId.slice(0, 6)}`;
   }
 
   function stopCameraPreview() {
@@ -1948,7 +1947,7 @@ export function App() {
       await mediaDevices.refreshDevices();
     } catch (err) {
       setCameraPreviewError(
-        err instanceof Error ? err.message : "Não foi possível abrir a câmera."
+        err instanceof Error ? err.message : "Não foi possível abrir a câmara."
       );
     }
   }
@@ -2006,7 +2005,7 @@ export function App() {
       setIsAvatarModalOpen(false);
       setAvatarFeedback("");
     } catch (err: unknown) {
-      setAvatarFeedback(getErrorMessage(err, "Erro ao salvar avatar no servidor."));
+      setAvatarFeedback(getErrorMessage(err, "Erro ao guardar avatar no servidor."));
     } finally {
       setSavingAvatar(false);
     }
@@ -2167,7 +2166,7 @@ export function App() {
       applyDeletedDmMessage(messageId);
       setPendingDelete(null);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, "Erro ao excluir mensagem da DM para todos."));
+      alert(getErrorMessage(err, "Erro ao eliminar mensagem da DM para todos."));
     } finally {
       setMessageActionLoadingId(null);
     }
@@ -2203,7 +2202,7 @@ export function App() {
       applyDeletedChannelMessage(messageId);
       setPendingDelete(null);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, "Erro ao excluir mensagem do canal para todos."));
+      alert(getErrorMessage(err, "Erro ao eliminar mensagem do canal para todos."));
     } finally {
       setMessageActionLoadingId(null);
     }
@@ -2795,10 +2794,10 @@ export function App() {
         next.add(targetUser.id);
         return next;
       });
-      setModalFriendFeedback(`Solicitação enviada para @${targetUser.username}!`);
+      setModalFriendFeedback(`Pedido enviado para @${targetUser.username}!`);
       await refreshAll(token);
     } catch (err: unknown) {
-      setModalFriendFeedback(getErrorMessage(err, "Erro ao enviar solicitação."));
+      setModalFriendFeedback(getErrorMessage(err, "Erro ao enviar pedido."));
     } finally {
       setSendingRequestToId(null);
     }
@@ -2821,10 +2820,10 @@ export function App() {
       await api.sendFriendRequest(cleaned, token);
       setFriendSearchInput("");
       setSearchResults([]);
-      setModalFriendFeedback(`Solicitação enviada para @${cleaned}!`);
+      setModalFriendFeedback(`Pedido enviado para @${cleaned}!`);
       await refreshAll(token);
     } catch (err: unknown) {
-      setModalFriendFeedback(getErrorMessage(err, "Erro ao enviar solicitação."));
+      setModalFriendFeedback(getErrorMessage(err, "Erro ao enviar pedido."));
     } finally {
       setSendingRequestToId(null);
     }
@@ -2846,7 +2845,8 @@ export function App() {
     if (!token || !targetUserId) return;
     try {
       const res = await api.openOrCreateDm(targetUserId, token);
-      const dmChannelId = (res as { dmChannelId?: string; dm_channel_id?: string })?.dmChannelId ||
+      const dmChannelId =
+        (res as { dmChannelId?: string; dm_channel_id?: string })?.dmChannelId ||
         (res as { dmChannelId?: string; dm_channel_id?: string })?.dm_channel_id;
       await refreshAll(token);
       setIsAddFriendModalOpen(false);
@@ -2858,6 +2858,14 @@ export function App() {
         setActiveDmId(dmChannelId);
       }
     } catch (err: unknown) {
+      const existingDm = dms.find(
+        (d) => Array.isArray(d.participants) && d.participants.some((p) => p?.id === targetUserId)
+      );
+      if (existingDm?.dm_channel_id) {
+        setViewMode("dm");
+        setActiveDmId(existingDm.dm_channel_id);
+        return;
+      }
       alert(getErrorMessage(err, "Não foi possível abrir a conversa direta."));
     }
   }
@@ -3024,7 +3032,7 @@ export function App() {
           <p style={{ margin: "0 0 20px", color: THEME.textMuted, fontSize: 14 }}>
             {authMode === "login"
               ? "Entre na sua conta para conversar em tempo real."
-              : "Crie sua conta no Calvo's Chat."}
+              : "Crie a sua conta no Calvo's Chat."}
           </p>
 
           <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
@@ -3058,7 +3066,7 @@ export function App() {
                 fontWeight: 600,
               }}
             >
-              Cadastrar
+              Registar
             </button>
           </div>
 
@@ -3127,7 +3135,7 @@ export function App() {
           )}
 
           <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
-            Senha
+            Palavra-passe
           </label>
           <input
             type="password"
@@ -3164,7 +3172,7 @@ export function App() {
               cursor: "pointer",
             }}
           >
-            {authLoading ? "Aguarde..." : authMode === "login" ? "Entrar" : "Criar conta"}
+            {authLoading ? "A aguardar..." : authMode === "login" ? "Entrar" : "Criar conta"}
           </button>
         </form>
       </div>
@@ -3356,7 +3364,7 @@ export function App() {
         </button>
       </nav>
 
-      {/* Faixa 2: Amigos/DMs OU Canais de Texto/Voz + Rodapé de Perfil/Áudio/Configurações */}
+      {/* Faixa 2: Amigos/DMs OU Canais de Texto/Voz + Rodapé */}
       <aside
         style={{
           minWidth: 0,
@@ -3409,7 +3417,7 @@ export function App() {
                   textOverflow: "ellipsis",
                 }}
               >
-                @{me?.username} · WS {wsConnected ? "online" : "conectando..."}
+                @{me?.username} · WS {wsConnected ? "online" : "a ligar..."}
               </div>
             </div>
 
@@ -3418,8 +3426,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openServerSettingsModal("general")}
-                  title="Configurações do servidor"
-                  aria-label="Configurações do servidor"
+                  title="Definições do servidor"
+                  aria-label="Definições do servidor"
                   style={{
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -3482,8 +3490,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openSettingsModal("media")}
-                  title="Configurações de áudio, vídeo e perfil"
-                  aria-label="Configurações de áudio, vídeo e perfil"
+                  title="Definições de áudio, vídeo e perfil"
+                  aria-label="Definições de áudio, vídeo e perfil"
                   style={{
                     flexShrink: 0,
                     padding: "7px 9px",
@@ -3500,7 +3508,7 @@ export function App() {
                   }}
                 >
                   <SettingsGearIcon size={13} />
-                  {!isNarrow && <span>Config.</span>}
+                  {!isNarrow && <span>Def.</span>}
                 </button>
               </div>
 
@@ -3598,7 +3606,15 @@ export function App() {
                           cursor: targetUid ? "pointer" : "default",
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
                           <AvatarBadge
                             src={getAvatarForUser(f.id, f.avatar_url)}
                             label={f.display_name || f.username}
@@ -3713,7 +3729,7 @@ export function App() {
             >
               <div style={{ fontWeight: 700, color: "#f87171" }}>Banimento temporário ativo</div>
               <div style={{ color: THEME.textMuted, lineHeight: 1.45 }}>
-                Você não pode interagir com nenhum canal deste servidor até o fim do banimento.
+                Não pode interagir com nenhum canal deste servidor até o fim do banimento.
               </div>
               <div>
                 <span style={{ color: THEME.textMuted }}>Tempo restante: </span>
@@ -3913,12 +3929,10 @@ export function App() {
                               const isSelf = uid === me?.id;
                               const isSpeaking = speakingUserIds.has(uid);
                               const peerState = call.remoteVoiceStates?.[uid];
-                              const isPeerAudioMuted = isSelf
-                                ? call.audioMuted
-                                : Boolean(peerState?.audioMuted);
-                              const isPeerMicMuted = isSelf
-                                ? call.micMuted || call.audioMuted
-                                : Boolean(peerState?.micMuted || peerState?.audioMuted);
+                              const isPeerAudioMuted = Boolean(peerState?.audioMuted);
+                              const isPeerMicMuted = Boolean(
+                                peerState?.micMuted || peerState?.audioMuted
+                              );
 
                               return (
                                 <div
@@ -3982,9 +3996,9 @@ export function App() {
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {isPeerMicMuted && (
+                                    {!isSelf && isPeerMicMuted && (
                                       <span
-                                        title="Microfone mutado"
+                                        title="Microfone silenciado"
                                         style={{
                                           color: "#f87171",
                                           display: "inline-flex",
@@ -3995,9 +4009,9 @@ export function App() {
                                       </span>
                                     )}
 
-                                    {isPeerAudioMuted && (
+                                    {!isSelf && isPeerAudioMuted && (
                                       <span
-                                        title="Áudio de saída mutado"
+                                        title="Áudio de saída silenciado"
                                         style={{
                                           color: "#f87171",
                                           display: "inline-flex",
@@ -4017,10 +4031,14 @@ export function App() {
                                             handleToggleMicWithSound();
                                           }}
                                           title={
-                                            call.micMuted ? "Desmutar microfone" : "Mutar microfone"
+                                            call.micMuted
+                                              ? "Ativar microfone"
+                                              : "Silenciar microfone"
                                           }
                                           aria-label={
-                                            call.micMuted ? "Desmutar microfone" : "Mutar microfone"
+                                            call.micMuted
+                                              ? "Ativar microfone"
+                                              : "Silenciar microfone"
                                           }
                                           style={{
                                             width: 22,
@@ -4053,13 +4071,13 @@ export function App() {
                                           }}
                                           title={
                                             call.audioMuted
-                                              ? "Desmutar saída de áudio"
-                                              : "Mutar áudio (e microfone)"
+                                              ? "Ativar saída de áudio"
+                                              : "Silenciar áudio (e microfone)"
                                           }
                                           aria-label={
                                             call.audioMuted
-                                              ? "Desmutar saída de áudio"
-                                              : "Mutar áudio (e microfone)"
+                                              ? "Ativar saída de áudio"
+                                              : "Silenciar áudio (e microfone)"
                                           }
                                           style={{
                                             width: 22,
@@ -4284,7 +4302,7 @@ export function App() {
                         textAlign: "left",
                       }}
                     >
-                      + Adicionar usuário
+                      + Adicionar utilizador
                     </button>
                   ) : (
                     <form
@@ -4302,7 +4320,7 @@ export function App() {
                       <input
                         value={addMemberUsername}
                         onChange={(e) => setAddMemberUsername(e.target.value)}
-                        placeholder="@username do usuário"
+                        placeholder="@username do utilizador"
                         autoFocus
                         onKeyDown={(e) => {
                           if (e.key === "Escape") {
@@ -4385,7 +4403,7 @@ export function App() {
           )}
         </div>
 
-        {/* Rodapé da Faixa 2: Avatar, Mute, Câmera, Tela, Desligar e Configurações */}
+        {/* Rodapé da Faixa 2 */}
         <div
           style={{
             padding: isNarrow ? "8px 10px" : "9px 12px",
@@ -4418,7 +4436,7 @@ export function App() {
           >
             <AvatarBadge
               src={getAvatarForUser(me?.id, me?.avatar_url)}
-              label={me?.display_name || me?.username || "Usuário"}
+              label={me?.display_name || me?.username || "Utilizador"}
               size={30}
               speaking={Boolean(me?.id && speakingUserIds.has(me.id))}
             />
@@ -4432,7 +4450,7 @@ export function App() {
                   whiteSpace: "nowrap",
                 }}
               >
-                {me?.display_name || me?.displayName || me?.username || "Usuário"}
+                {me?.display_name || me?.displayName || me?.username || "Utilizador"}
               </div>
               <div
                 style={{
@@ -4444,15 +4462,15 @@ export function App() {
                 }}
               >
                 {call.audioMuted
-                  ? "Áudio e mic mutados"
+                  ? "Áudio e mic silenciados"
                   : call.micMuted
-                    ? "Mic mutado"
+                    ? "Mic silenciado"
                     : call.cameraEnabled && call.screenSharing
-                      ? `Câmera + Tela (${screenShareRes} · ${screenShareFps}fps)`
+                      ? `Câmara + Ecrã (${screenShareRes} · ${screenShareFps}fps)`
                       : call.cameraEnabled
-                        ? "Câmera ativa"
+                        ? "Câmara ativa"
                         : call.screenSharing
-                          ? `Transmitindo (${screenShareRes} · ${screenShareFps}fps)`
+                          ? `A transmitir (${screenShareRes} · ${screenShareFps}fps)`
                           : "Áudio ativo"}
               </div>
             </div>
@@ -4462,8 +4480,8 @@ export function App() {
             <button
               type="button"
               onClick={handleToggleMicWithSound}
-              title={call.micMuted ? "Desmutar microfone" : "Mutar microfone"}
-              aria-label={call.micMuted ? "Desmutar microfone" : "Mutar microfone"}
+              title={call.micMuted ? "Ativar microfone" : "Silenciar microfone"}
+              aria-label={call.micMuted ? "Ativar microfone" : "Silenciar microfone"}
               style={{
                 width: 30,
                 height: 30,
@@ -4483,8 +4501,12 @@ export function App() {
             <button
               type="button"
               onClick={handleToggleAudioWithSound}
-              title={call.audioMuted ? "Desmutar saída de áudio" : "Mutar áudio (e microfone)"}
-              aria-label={call.audioMuted ? "Desmutar saída de áudio" : "Mutar áudio (e microfone)"}
+              title={
+                call.audioMuted ? "Ativar saída de áudio" : "Silenciar áudio (e microfone)"
+              }
+              aria-label={
+                call.audioMuted ? "Ativar saída de áudio" : "Silenciar áudio (e microfone)"
+              }
               style={{
                 width: 30,
                 height: 30,
@@ -4506,8 +4528,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void call.toggleCamera()}
-                  title={call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
-                  aria-label={call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
+                  title={call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
+                  aria-label={call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
                   style={{
                     width: 30,
                     height: 30,
@@ -4531,13 +4553,13 @@ export function App() {
                   onClick={() => setIsScreenShareMenuOpen((prev) => !prev)}
                   title={
                     call.screenSharing
-                      ? "Configurar ou encerrar compartilhamento de tela"
-                      : "Compartilhar tela"
+                      ? "Configurar ou encerrar partilha de ecrã"
+                      : "Partilhar ecrã"
                   }
                   aria-label={
                     call.screenSharing
-                      ? "Configurar ou encerrar compartilhamento de tela"
-                      : "Compartilhar tela"
+                      ? "Configurar ou encerrar partilha de ecrã"
+                      : "Partilhar ecrã"
                   }
                   style={{
                     width: 30,
@@ -4587,8 +4609,8 @@ export function App() {
             <button
               type="button"
               onClick={() => openSettingsModal("media")}
-              title="Configurações"
-              aria-label="Configurações"
+              title="Definições"
+              aria-label="Definições"
               style={{
                 width: 30,
                 height: 30,
@@ -4644,8 +4666,8 @@ export function App() {
               Banimento temporário
             </h2>
             <p style={{ margin: 0, fontSize: 13, color: THEME.text, lineHeight: 1.5 }}>
-              Você está banido temporariamente deste servidor e não pode interagir com nenhum canal
-              até o fim do prazo.
+              Está banido temporariamente deste servidor e não pode interagir com nenhum canal até
+              ao fim do prazo.
             </p>
 
             <div
@@ -4687,14 +4709,14 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Entendi
+                Compreendido
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Menu de Contexto de Canais (Editar / Excluir) */}
+      {/* Menu de Contexto de Canais */}
       {channelContextMenu && canManageChannels && (
         <div
           role="menu"
@@ -4753,12 +4775,12 @@ export function App() {
               textAlign: "left",
             }}
           >
-            Excluir canal
+            Eliminar canal
           </button>
         </div>
       )}
 
-      {/* Menu de Contexto de Membros do Servidor (Delegar Cargos + Ban Temporário / Permanente) */}
+      {/* Menu de Contexto de Membros do Servidor */}
       {memberContextMenu && !isTemporarilyBanned && (
         <div
           role="menu"
@@ -4880,7 +4902,7 @@ export function App() {
         </div>
       )}
 
-      {/* Menu de Contexto de Compartilhamento de Tela (Resolução + FPS + Encerrar) */}
+      {/* Menu de Contexto de Partilha de Ecrã */}
       {isScreenShareMenuOpen && (
         <div
           role="menu"
@@ -4901,7 +4923,7 @@ export function App() {
           }}
         >
           <div style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}>
-            {call.screenSharing ? "Ajustar transmissão de tela" : "Qualidade do compartilhamento"}
+            {call.screenSharing ? "Ajustar transmissão de ecrã" : "Qualidade da partilha"}
           </div>
 
           <div>
@@ -4934,7 +4956,7 @@ export function App() {
 
           <div>
             <div style={{ fontSize: 11, color: THEME.textMuted, marginBottom: 6 }}>
-              Taxa de quadros (FPS)
+              Taxa de fotogramas (FPS)
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
               {([15, 30, 60] as const).map((fpsOption) => {
@@ -4978,7 +5000,7 @@ export function App() {
                 cursor: "pointer",
               }}
             >
-              Encerrar compartilhamento
+              Encerrar partilha
             </button>
           )}
 
@@ -5012,13 +5034,13 @@ export function App() {
                 cursor: "pointer",
               }}
             >
-              {call.screenSharing ? "Aplicar" : "Compartilhar"}
+              {call.screenSharing ? "Aplicar" : "Partilhar"}
             </button>
           </div>
         </div>
       )}
 
-      {/* Menu de Contexto dos Participantes na Ligação / Canal de Voz */}
+      {/* Menu de Contexto dos Participantes */}
       {participantMenu && (
         <div
           role="menu"
@@ -5093,7 +5115,7 @@ export function App() {
                 textAlign: "left",
               }}
             >
-              {menuTargetAlreadySent ? "Solicitação enviada" : "Enviar solicitação de amizade"}
+              {menuTargetAlreadySent ? "Pedido enviado" : "Enviar pedido de amizade"}
             </button>
           )}
 
@@ -5203,7 +5225,7 @@ export function App() {
         </div>
       )}
 
-      {/* Faixa 3: Área Principal de Mensagens ou Grade de Voz */}
+      {/* Faixa 3: Área Principal */}
       <main
         style={{
           minWidth: 0,
@@ -5262,7 +5284,7 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Grade normal
+                Grelha normal
               </button>
             )}
 
@@ -5373,7 +5395,6 @@ export function App() {
           </div>
         </header>
 
-        {/* Banner de Chamada Recebida (DM) */}
         {call.incomingCall && !call.session && (
           <div
             style={{
@@ -5391,9 +5412,9 @@ export function App() {
               <strong>
                 {call.incomingCall.fromDisplayName ||
                   call.incomingCall.fromUsername ||
-                  "Usuário"}
+                  "Utilizador"}
               </strong>{" "}
-              está chamando em{" "}
+              está a chamar em{" "}
               <span style={{ color: THEME.accentInfo }}>
                 {call.incomingCall.withVideo ? "chamada de vídeo" : "chamada de voz"}
               </span>
@@ -5436,7 +5457,6 @@ export function App() {
           </div>
         )}
 
-        {/* Painel compacto apenas em DM ou quando navegado para canal de texto com voz ativa */}
         {call.session && !(viewMode === "server" && isActiveChannelVoice) && (
           <section
             style={{
@@ -5460,7 +5480,7 @@ export function App() {
             >
               <div style={{ fontSize: 12, fontWeight: 600, color: THEME.accentInfo }}>
                 {call.session.scope === "voice"
-                  ? `Conectado ao canal de voz${activeVoiceChannel ? ` · ${activeVoiceChannel.name}` : ""}`
+                  ? `Ligado ao canal de voz${activeVoiceChannel ? ` · ${activeVoiceChannel.name}` : ""}`
                   : "Em chamada direta"}
               </div>
 
@@ -5479,7 +5499,7 @@ export function App() {
                     cursor: "pointer",
                   }}
                 >
-                  {call.micMuted ? "Mic: Mudo" : "Mic: Ligado"}
+                  {call.micMuted ? "Mic: Silenciado" : "Mic: Ligado"}
                 </button>
                 <button
                   type="button"
@@ -5495,7 +5515,7 @@ export function App() {
                     cursor: "pointer",
                   }}
                 >
-                  {call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
+                  {call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
                 </button>
                 <button
                   type="button"
@@ -5511,7 +5531,7 @@ export function App() {
                     cursor: "pointer",
                   }}
                 >
-                  {call.screenSharing ? "Ajustar tela" : "Compartilhar tela"}
+                  {call.screenSharing ? "Ajustar ecrã" : "Partilhar ecrã"}
                 </button>
                 <button
                   type="button"
@@ -5555,7 +5575,7 @@ export function App() {
                   isLocal
                   isVideo
                   speaking={Boolean(me?.id && speakingUserIds.has(me.id))}
-                  badgeText={call.screenSharing ? "TELA" : "CÂMERA"}
+                  badgeText={call.screenSharing ? "ECRÃ" : "CÂMARA"}
                 />
               )}
 
@@ -5599,7 +5619,7 @@ export function App() {
             !activeDmId ? (
               <div style={{ color: THEME.textMuted }}>Escolha uma conversa direta para começar.</div>
             ) : visibleDmMessages.length === 0 ? (
-              <div style={{ color: THEME.textMuted }}>Nenhuma mensagem ainda nesta DM.</div>
+              <div style={{ color: THEME.textMuted }}>Ainda não existem mensagens nesta DM.</div>
             ) : (
               visibleDmMessages.map((m) => {
                 const msg = m as MessageWithMeta;
@@ -5662,7 +5682,7 @@ export function App() {
                               cursor: "pointer",
                             }}
                           >
-                            Salvar
+                            Guardar
                           </button>
                           <button
                             type="button"
@@ -5728,8 +5748,8 @@ export function App() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => openDeleteDialog("dm", msg, isMine)}
-                            title="Excluir mensagem"
-                            aria-label="Excluir mensagem"
+                            title="Eliminar mensagem"
+                            aria-label="Eliminar mensagem"
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
@@ -5768,8 +5788,7 @@ export function App() {
                 Acesso aos canais bloqueado (Banimento temporário)
               </div>
               <div style={{ fontSize: 13, color: THEME.textMuted, lineHeight: 1.5 }}>
-                Você está banido temporariamente deste servidor e não pode interagir com nenhum
-                canal.
+                Está banido temporariamente deste servidor e não pode interagir com nenhum canal.
               </div>
               <div style={{ fontSize: 13 }}>
                 <span style={{ color: THEME.textMuted }}>Tempo restante: </span>
@@ -5945,18 +5964,18 @@ export function App() {
                     }}
                   >
                     <CameraIcon disabled={call.cameraEnabled} size={13} />
-                    <span>{call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}</span>
+                    <span>{call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}</span>
                   </button>
                 )}
               </div>
             </div>
           ) : !activeChannelId ? (
             <div style={{ color: THEME.textMuted }}>
-              Crie ou entre em um servidor e selecione um canal.
+              Crie ou entre num servidor e selecione um canal.
             </div>
           ) : visibleChannelMessages.length === 0 ? (
             <div style={{ color: THEME.textMuted }}>
-              Nenhuma mensagem ainda em #{activeChannel?.name}.
+              Ainda não existem mensagens em #{activeChannel?.name}.
             </div>
           ) : (
             visibleChannelMessages.map((m) => {
@@ -5994,7 +6013,7 @@ export function App() {
                   >
                     <AvatarBadge
                       src={getAvatarForUser(ownerId)}
-                      label={msg.author_display_name || msg.author_username || "Usuário"}
+                      label={msg.author_display_name || msg.author_username || "Utilizador"}
                       size={18}
                     />
                     <span>
@@ -6041,7 +6060,7 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          Salvar
+                          Guardar
                         </button>
                         <button
                           type="button"
@@ -6107,8 +6126,8 @@ export function App() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => openDeleteDialog("channel", msg, isMine)}
-                          title="Excluir mensagem"
-                          aria-label="Excluir mensagem"
+                          title="Eliminar mensagem"
+                          aria-label="Eliminar mensagem"
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
@@ -6189,7 +6208,7 @@ export function App() {
         )}
       </main>
 
-      {/* Faixa 4: Chat do Canal de Voz (quando aberto) OU Membros/Participantes */}
+      {/* Faixa 4: Chat do Canal de Voz ou Membros/Participantes */}
       {showRightColumn && (
         <aside
           style={{
@@ -6262,7 +6281,7 @@ export function App() {
               >
                 {voiceChatMessages.length === 0 ? (
                   <div style={{ fontSize: 12, color: THEME.textMuted }}>
-                    Nenhuma mensagem neste canal de voz ainda.
+                    Ainda não existem mensagens neste canal de voz.
                   </div>
                 ) : (
                   voiceChatMessages.map((m) => (
@@ -6288,7 +6307,7 @@ export function App() {
                       >
                         <AvatarBadge
                           src={getAvatarForUser(m.author_id || m.sender_id)}
-                          label={m.author_display_name || m.author_username || "Usuário"}
+                          label={m.author_display_name || m.author_username || "Utilizador"}
                           size={16}
                         />
                         <span>{m.author_display_name || m.author_username}</span>
@@ -6603,7 +6622,7 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Salvar
+                Guardar
               </button>
             </div>
           </form>
@@ -6647,7 +6666,7 @@ export function App() {
                 {banModal.mode === "perm" ? "Banimento permanente" : "Banimento temporário"}
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted }}>
-                Usuário: <strong>{banModal.member.display_name || banModal.member.username}</strong> (@
+                Utilizador: <strong>{banModal.member.display_name || banModal.member.username}</strong> (@
                 {banModal.member.username})
               </p>
             </div>
@@ -6692,7 +6711,7 @@ export function App() {
               <input
                 value={banModal.reason}
                 onChange={(e) => setBanModal({ ...banModal, reason: e.target.value })}
-                placeholder="Ex.: spam, quebra de regras..."
+                placeholder="Ex.: spam, violação de regras..."
                 style={{
                   width: "100%",
                   padding: "9px 11px",
@@ -6737,14 +6756,14 @@ export function App() {
                   cursor: banBusy ? "not-allowed" : "pointer",
                 }}
               >
-                {banBusy ? "Aplicando..." : "Confirmar banimento"}
+                {banBusy ? "A aplicar..." : "Confirmar banimento"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Modal de Configurações Gerais do Servidor */}
+      {/* Modal de Definições Gerais do Servidor */}
       {isServerSettingsOpen && activeServer && (
         <div
           role="dialog"
@@ -6786,7 +6805,7 @@ export function App() {
             >
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                  Configurações do servidor
+                  Definições do servidor
                 </h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: THEME.textMuted }}>
                   {activeServer.name}
@@ -6869,10 +6888,10 @@ export function App() {
             >
               {canManageServer && serverSettingsTab === "bans" ? (
                 loadingBans ? (
-                  <div style={{ fontSize: 13, color: THEME.textMuted }}>Carregando banidos...</div>
+                  <div style={{ fontSize: 13, color: THEME.textMuted }}>A carregar banidos...</div>
                 ) : serverBans.length === 0 ? (
                   <div style={{ fontSize: 13, color: THEME.textMuted }}>
-                    Nenhum usuário banido neste servidor.
+                    Nenhum utilizador banido neste servidor.
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -6965,7 +6984,7 @@ export function App() {
                             marginBottom: 6,
                           }}
                         >
-                          Ícone do servidor (imagem ou GIF · crop, tamanho e posição)
+                          Ícone do servidor (imagem ou GIF · recorte, tamanho e posição)
                         </label>
                         <ImageCropEditor
                           initialSrc={activeServer.icon_url || ""}
@@ -6993,7 +7012,7 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          {savingServerSettings ? "Salvando..." : "Salvar alterações"}
+                          {savingServerSettings ? "A guardar..." : "Guardar alterações"}
                         </button>
                       </div>
                     </form>
@@ -7019,7 +7038,7 @@ export function App() {
                     {isServerOwner ? (
                       <>
                         <div style={{ fontSize: 12, color: THEME.textMuted }}>
-                          Como dono do servidor, você pode excluir este servidor permanentemente.
+                          Como dono do servidor, pode eliminar este servidor permanentemente.
                         </div>
                         <button
                           type="button"
@@ -7035,13 +7054,13 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          Excluir servidor
+                          Eliminar servidor
                         </button>
                       </>
                     ) : (
                       <>
                         <div style={{ fontSize: 12, color: THEME.textMuted }}>
-                          Sair do servidor removerá este servidor da sua barra lateral.
+                          Sair do servidor irá removê-lo da sua barra lateral.
                         </div>
                         <button
                           type="button"
@@ -7069,7 +7088,7 @@ export function App() {
         </div>
       )}
 
-      {/* Tela Geral de Configurações (Microfone, Saída de Áudio, Câmera e Perfil) */}
+      {/* Ecrã Geral de Definições */}
       {isSettingsOpen && (
         <div
           role="dialog"
@@ -7115,10 +7134,10 @@ export function App() {
             >
               <div>
                 <h2 id="settings-modal-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                  Configurações
+                  Definições
                 </h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: THEME.textMuted }}>
-                  Gerencie dispositivos de áudio, câmera e seu perfil.
+                  Faça a gestão de dispositivos de áudio, câmara e do seu perfil.
                 </p>
               </div>
               <button
@@ -7207,7 +7226,7 @@ export function App() {
                     }}
                   >
                     <span style={{ fontSize: 12, color: THEME.textMuted }}>
-                      Dispositivos detectados automaticamente ao conectar ou desconectar.
+                      Dispositivos detetados automaticamente ao ligar ou desligar.
                     </span>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button
@@ -7225,7 +7244,7 @@ export function App() {
                           cursor: "pointer",
                         }}
                       >
-                        {mediaDevices.isRefreshing ? "Atualizando..." : "Atualizar lista"}
+                        {mediaDevices.isRefreshing ? "A atualizar..." : "Atualizar lista"}
                       </button>
                       <button
                         type="button"
@@ -7292,7 +7311,7 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Padrão do sistema</option>
+                      <option value="">Predefinição do sistema</option>
                       {mediaDevices.audioInputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
                           {dev.label || `Microfone ${idx + 1}`}
@@ -7316,7 +7335,7 @@ export function App() {
                       htmlFor="settings-audio-output"
                       style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}
                     >
-                      Canal de saída de áudio (Alto-falante / Fone)
+                      Canal de saída de áudio (Coluna / Auscultadores)
                     </label>
                     <select
                       id="settings-audio-output"
@@ -7332,7 +7351,7 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Padrão do sistema</option>
+                      <option value="">Predefinição do sistema</option>
                       {mediaDevices.audioOutputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
                           {dev.label || `Saída de áudio ${idx + 1}`}
@@ -7364,7 +7383,7 @@ export function App() {
                         htmlFor="settings-video-input"
                         style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}
                       >
-                        Câmera (Vídeo)
+                        Câmara (Vídeo)
                       </label>
                       <button
                         type="button"
@@ -7380,7 +7399,7 @@ export function App() {
                           cursor: "pointer",
                         }}
                       >
-                        {cameraPreviewStream ? "Parar preview" : "Testar câmera"}
+                        {cameraPreviewStream ? "Parar pré-visualização" : "Testar câmara"}
                       </button>
                     </div>
 
@@ -7403,10 +7422,10 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Padrão do sistema</option>
+                      <option value="">Predefinição do sistema</option>
                       {mediaDevices.videoInputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
-                          {dev.label || `Câmera ${idx + 1}`}
+                          {dev.label || `Câmara ${idx + 1}`}
                         </option>
                       ))}
                     </select>
@@ -7450,7 +7469,7 @@ export function App() {
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <AvatarBadge
                       src={getAvatarForUser(me?.id, me?.avatar_url)}
-                      label={me?.display_name || me?.username || "Usuário"}
+                      label={me?.display_name || me?.username || "Utilizador"}
                       size={52}
                     />
                     <div>
@@ -7487,7 +7506,7 @@ export function App() {
         </div>
       )}
 
-      {/* Modal de Avatar do Perfil (Foto ou GIF com ImageCropEditor) */}
+      {/* Modal de Avatar do Perfil */}
       {isAvatarModalOpen && (
         <div
           role="dialog"
@@ -7529,7 +7548,7 @@ export function App() {
                 Avatar do perfil
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Envie uma foto ou GIF, ou cole a URL e ajuste o recorte, tamanho e posição.
+                Envie uma foto ou GIF, ou cole o URL e ajuste o recorte, tamanho e posição.
               </p>
             </div>
 
@@ -7576,14 +7595,14 @@ export function App() {
                   cursor: savingAvatar ? "not-allowed" : "pointer",
                 }}
               >
-                {savingAvatar ? "Salvando..." : "Salvar"}
+                {savingAvatar ? "A guardar..." : "Guardar"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Caixa de diálogo centralizada para adicionar amigo e buscar usuários */}
+      {/* Caixa de diálogo para adicionar amigo */}
       {isAddFriendModalOpen && (
         <div
           role="dialog"
@@ -7623,14 +7642,14 @@ export function App() {
                 Adicionar amigo
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Digite o nome ou @username para buscar e enviar uma solicitação de amizade.
+                Escreva o nome ou @username para pesquisar e enviar um pedido de amizade.
               </p>
             </div>
 
             <input
               value={friendSearchInput}
               onChange={(e) => setFriendSearchInput(e.target.value)}
-              placeholder="Buscar por nome ou @username..."
+              placeholder="Pesquisar por nome ou @username..."
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
@@ -7660,15 +7679,15 @@ export function App() {
             >
               {cleanedFriendQuery.length < 2 ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  Digite ao menos 2 caracteres para ver os resultados da busca.
+                  Escreva pelo menos 2 caracteres para ver os resultados da pesquisa.
                 </div>
               ) : isSearchingUsers ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  Buscando usuários...
+                  A pesquisar utilizadores...
                 </div>
               ) : searchResults.length === 0 ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  Nenhum usuário encontrado para &ldquo;{cleanedFriendQuery}&rdquo;.
+                  Nenhum utilizador encontrado para &ldquo;{cleanedFriendQuery}&rdquo;.
                 </div>
               ) : (
                 searchResults.map((u) => {
@@ -7759,10 +7778,10 @@ export function App() {
                           }}
                         >
                           {alreadySent
-                            ? "Enviada"
+                            ? "Enviado"
                             : isSending
-                              ? "Enviando..."
-                              : "Enviar solicitação"}
+                              ? "A enviar..."
+                              : "Enviar pedido"}
                         </button>
                       )}
                     </div>
@@ -7823,14 +7842,14 @@ export function App() {
                       : "pointer",
                 }}
               >
-                {sendingRequestToId ? "Enviando..." : "Enviar solicitação"}
+                {sendingRequestToId ? "A enviar..." : "Enviar pedido"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Caixa de diálogo centralizada para criar servidor */}
+      {/* Caixa de diálogo para criar servidor */}
       {isCreatingServer && (
         <div
           role="dialog"
@@ -7870,7 +7889,7 @@ export function App() {
                 Criar novo servidor
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Informe o nome do servidor e confirme para criá-lo.
+                Indique o nome do servidor e confirme para o criar.
               </p>
             </div>
 
@@ -7935,7 +7954,7 @@ export function App() {
         </div>
       )}
 
-      {/* Caixa de diálogo de exclusão */}
+      {/* Caixa de diálogo de eliminação */}
       {pendingDelete && (
         <div
           role="dialog"
@@ -7971,10 +7990,10 @@ export function App() {
           >
             <div>
               <h2 id="delete-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                Excluir mensagem
+                Eliminar mensagem
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.45 }}>
-                Como você deseja excluir esta mensagem?
+                Como pretende eliminar esta mensagem?
               </p>
             </div>
 
@@ -8011,7 +8030,7 @@ export function App() {
                   textAlign: "left",
                 }}
               >
-                Excluir somente para mim
+                Eliminar apenas para mim
               </button>
 
               {pendingDelete.isMine && (
@@ -8032,7 +8051,7 @@ export function App() {
                     textAlign: "left",
                   }}
                 >
-                  {isDeleteModalBusy ? "Excluindo para todos..." : "Excluir para todos"}
+                  {isDeleteModalBusy ? "A eliminar para todos..." : "Eliminar para todos"}
                 </button>
               )}
 

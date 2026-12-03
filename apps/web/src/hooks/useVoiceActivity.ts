@@ -30,6 +30,7 @@ export function useVoiceActivity(
     let ctx: AudioContext | null = null;
     try {
       ctx = new AudioCtx();
+      void ctx.resume().catch(() => {});
     } catch {
       return;
     }
@@ -65,6 +66,10 @@ export function useVoiceActivity(
     let lastUpdate = 0;
 
     const tick = (now: number) => {
+      if (ctx && ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
+
       if (now - lastUpdate >= 90) {
         lastUpdate = now;
         const activeSpeakers = new Set<string>();
