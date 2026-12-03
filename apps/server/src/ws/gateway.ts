@@ -9,11 +9,19 @@ type SocketWithUser = WebSocket & {
 
 type CallScope = "dm" | "voice";
 
+interface VoiceMuteState {
+  micMuted: boolean;
+  audioMuted: boolean;
+}
+
 // userId -> conjunto de sockets ativos (permite múltiplas abas/dispositivos)
 const userSockets = new Map<string, Set<SocketWithUser>>();
 
 // voiceChannelId -> Set de userIds conectados no canal de voz
 const voiceRooms = new Map<string, Set<string>>();
+
+// voiceChannelId -> (userId -> estado de mute de mic e saída de áudio)
+const voiceStatesByChannel = new Map<string, Map<string, VoiceMuteState>>();
 
 // userId -> voiceChannelId atual (facilita desconexão limpa ao fechar socket)
 const userVoiceChannel = new Map<string, string>();
@@ -199,6 +207,88 @@ function canKickFromVoice(role: string | null): boolean {
   return role === "owner" || role === "admin";
 }
 
+function setChannelVoiceMuteState(
+  channelId: string,
+  userId: string,
+  state: VoiceMuteState | null
+) {
+  if (!state) {
+    const roomStates = voiceStatesByChannel.get(channelId);
+    if (roomStates) {
+      roomStates.delete(userId);
+      if (roomStates.size === 0) {
+        voiceStatesByChannel.delete(channelId);
+      }
+    }
+    return;
+  }
+
+  let roomStates = voiceStatesByChannel.get(channelId);
+  if (!roomStates) {
+    roomStates = new Map();
+    voiceStatesByChannel.set(channelId, roomStates);
+  }
+  roomStates.set(userId, state);
+}
+
+function sendVoiceRoomStatesToUser(userId: string, channelId: string) {
+  const roomStates = voiceStatesByChannel.get(channelId);
+  if (!roomStates) return;
+
+  for (const [peerId, state] of roomStates.entries()) {
+    if (peerId !== userId) {
+      sendToUser(userId, {
+        type: "voice:state",
+        data: {
+          channelId,
+          userId: peerId,
+          micMuted: state.micMuted,
+          audioMuted: state.audioMuted,
+        },
+      });
+    }
+  }
+}
+
+function broadcastVoiceStateToRoom(
+  channelId: string,
+  targetUserId: string,
+  state: VoiceMuteState,
+  excludeUserId?: string
+) {
+  const room = voiceRooms.get(channelId);
+  if (!room) return;
+
+  for (const peerId of room) {
+    if (excludeUserId && peerId === excludeUserId) continue;
+    sendToUser(peerId, {
+      type: "voice:state",
+      data: {
+        channelId,
+        userId: targetUserId,
+        micMuted: state.micMuted,
+        audioMuted: state.audioMuted,
+      },
+    });
+  }
+}
+
+async function handleVoiceState(senderId: string, msg: any) {
+  const channelId = String(msg?.channelId || userVoiceChannel.get(senderId) || "").trim();
+  if (!channelId) return;
+
+  const room = voiceRooms.get(channelId);
+  if (!room || !room.has(senderId)) return;
+
+  const nextState: VoiceMuteState = {
+    micMuted: Boolean(msg?.micMuted),
+    audioMuted: Boolean(msg?.audioMuted),
+  };
+
+  setChannelVoiceMuteState(channelId, senderId, nextState);
+  broadcastVoiceStateToRoom(channelId, senderId, nextState, senderId);
+}
+
 function broadcastVoiceParticipants(channelId: string) {
   const room = voiceRooms.get(channelId);
   const userIds = room ? Array.from(room) : [];
@@ -215,6 +305,7 @@ async function sendVoiceSnapshotToUser(userId: string) {
         type: "voice:participants",
         data: { channelId, userIds: Array.from(room) },
       });
+      sendVoiceRoomStatesToUser(userId, channelId);
     }
   }
 }
@@ -239,7 +330,12 @@ async function joinVoiceRoom(userId: string, channelId: string, ws: SocketWithUs
   room.add(userId);
   userVoiceChannel.set(userId, channelId);
 
+  if (!voiceStatesByChannel.get(channelId)?.has(userId)) {
+    setChannelVoiceMuteState(channelId, userId, { micMuted: false, audioMuted: false });
+  }
+
   broadcastVoiceParticipants(channelId);
+  sendVoiceRoomStatesToUser(userId, channelId);
 
   // Notifica os outros peers já na sala para negociarem conexão
   for (const peerId of room) {
@@ -259,6 +355,14 @@ async function joinVoiceRoom(userId: string, channelId: string, ws: SocketWithUs
 function leaveVoiceRoom(userId: string, channelId?: string) {
   const targetChannelId = channelId || userVoiceChannel.get(userId);
   if (!targetChannelId) return;
+
+  setChannelVoiceMuteState(targetChannelId, userId, null);
+  broadcastVoiceStateToRoom(
+    targetChannelId,
+    userId,
+    { micMuted: false, audioMuted: false },
+    userId
+  );
 
   const room = voiceRooms.get(targetChannelId);
   if (room) {
@@ -658,6 +762,8 @@ export async function registerWsGateway(app: FastifyInstance) {
           await handleDmSend(userId, msg, ws);
         } else if (msg?.type === "channel:send") {
           await handleChannelSend(userId, msg, ws);
+        } else if (msg?.type === "voice:state") {
+          await handleVoiceState(userId, msg);
         } else if (msg?.type === "voice:move") {
           await handleVoiceMove(userId, msg, ws);
         } else if (msg?.type === "voice:kick") {

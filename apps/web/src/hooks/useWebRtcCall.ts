@@ -14,6 +14,11 @@ export interface RemotePeerStream {
   stream: MediaStream;
 }
 
+export interface PeerVoiceMuteState {
+  micMuted: boolean;
+  audioMuted: boolean;
+}
+
 export interface ScreenShareQuality {
   width: number;
   height: number;
@@ -84,6 +89,9 @@ export function useWebRtcCall(
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeerStream[]>([]);
+  const [remoteVoiceStates, setRemoteVoiceStates] = useState<Record<string, PeerVoiceMuteState>>(
+    {}
+  );
   const [callError, setCallError] = useState<string | null>(null);
 
   const audioInputId = devicePrefs?.audioInputId || "";
@@ -116,6 +124,12 @@ export function useWebRtcCall(
     peerMediaSenders.delete(peerId);
     queuedIceCandidates.delete(peerId);
     setRemotePeers((prev) => prev.filter((p) => p.userId !== peerId));
+    setRemoteVoiceStates((prev) => {
+      if (!prev[peerId]) return prev;
+      const next = { ...prev };
+      delete next[peerId];
+      return next;
+    });
   }, []);
 
   const cleanupAllMediaAndPeers = useCallback(() => {
@@ -146,6 +160,7 @@ export function useWebRtcCall(
     setCameraStream(null);
     setScreenStream(null);
     setRemotePeers([]);
+    setRemoteVoiceStates({});
     setCameraEnabled(false);
     setScreenSharing(false);
     setSession(null);
@@ -236,6 +251,21 @@ export function useWebRtcCall(
       cancelled = true;
     };
   }, [audioInputId, audioMuted, micMuted]);
+
+  // Sincroniza estado de mic/áudio mutado com os demais participantes no canal de voz
+  useEffect(() => {
+    if (session?.scope !== "voice" || !session.targetId) return;
+    try {
+      chatSocket.sendRaw({
+        type: "voice:state",
+        channelId: session.targetId,
+        micMuted,
+        audioMuted,
+      });
+    } catch {
+      // ignora se socket desconectou
+    }
+  }, [audioMuted, micMuted, session?.scope, session?.targetId]);
 
   const getOrCreatePeerConnection = useCallback(
     (peerId: string, scope: CallScope, targetId: string) => {
@@ -354,9 +384,15 @@ export function useWebRtcCall(
         chatSocket.startDmCall(targetId, withVideo);
       } else {
         chatSocket.sendRaw({ type: "voice:join", channelId: targetId });
+        chatSocket.sendRaw({
+          type: "voice:state",
+          channelId: targetId,
+          micMuted,
+          audioMuted,
+        });
       }
     },
-    [ensureLocalAudioStream]
+    [audioMuted, ensureLocalAudioStream, micMuted]
   );
 
   const acceptIncomingCall = useCallback(async () => {
@@ -622,7 +658,18 @@ export function useWebRtcCall(
     const unsub = chatSocket.onEvent(async (ev: any) => {
       if (!ev || typeof ev !== "object") return;
 
-      if (ev.type === "call:incoming") {
+      if (ev.type === "voice:state") {
+        const raw = (ev.data || ev) as any;
+        const targetUserId = raw?.userId ?? raw?.user_id;
+        if (!targetUserId || targetUserId === myUserId) return;
+        setRemoteVoiceStates((prev) => ({
+          ...prev,
+          [targetUserId]: {
+            micMuted: Boolean(raw?.micMuted),
+            audioMuted: Boolean(raw?.audioMuted),
+          },
+        }));
+      } else if (ev.type === "call:incoming") {
         const raw = (ev.data || ev) as any;
         const fromUserId = raw?.fromUserId ?? raw?.from_user_id;
         if (!fromUserId || fromUserId === myUserId) return;
@@ -752,6 +799,7 @@ export function useWebRtcCall(
     cameraStream,
     screenStream,
     remotePeers,
+    remoteVoiceStates,
     callError,
     startCall,
     acceptIncomingCall,

@@ -99,6 +99,13 @@ interface VoiceStageTile {
   badgeText?: string;
 }
 
+type CachedTileStreamEntry = {
+  trackId: string;
+  stream: MediaStream;
+};
+
+type TileStreamCacheMap = Map<string, CachedTileStreamEntry>;
+
 type HiddenMessagesMap = Record<string, Record<string, string[]>>;
 type AvatarsMap = Record<string, string>;
 
@@ -150,7 +157,7 @@ function RemoteAudioPlayer({
       el.srcObject = stream;
     }
     void el.play().catch(() => {});
-  }, [stream]);
+  }, [stream, muted]);
 
   useEffect(() => {
     if (!audioOutputId) return;
@@ -790,14 +797,6 @@ function useWindowWidth() {
   return width;
 }
 
-type CachedTileStreamEntry = {
-  trackId: string;
-  stream: MediaStream;
-};
-
-type TileStreamCacheMap = Map<string, CachedTileStreamEntry>;
-
-
 export function App() {
   const initialNav = useMemo(() => loadPersistedNav(), []);
   const windowWidth = useWindowWidth();
@@ -938,13 +937,13 @@ export function App() {
   const call = useWebRtcCall(me?.id, mediaDevices.prefs) as ReturnType<typeof useWebRtcCall> & {
     cameraStream?: MediaStream | null;
     screenStream?: MediaStream | null;
+    remoteVoiceStates?: Record<string, { micMuted: boolean; audioMuted: boolean }>;
   };
   const sounds = useSoundEffects({
     enabled: !call.audioMuted,
     isRinging: Boolean(call.incomingCall && !call.session),
   });
 
-  // Deduplica peers remotos por userId para tocar cada áudio remoto apenas uma vez
   const uniqueRemotePeers = useMemo(() => {
     const byUser = new Map<string, RemotePeerStream>();
     for (const peer of call.remotePeers) {
@@ -956,7 +955,6 @@ export function App() {
     return Array.from(byUser.values());
   }, [call.remotePeers]);
 
- // Cache estável de sub-streams de vídeo/tela para não recriar MediaStream em re-renders de fala
   const tileStreamCacheRef = useRef<TileStreamCacheMap>(new Map());
 
   function getCachedTrackStream(cacheKey: string, track: MediaStreamTrack): MediaStream {
@@ -1019,20 +1017,21 @@ export function App() {
       : `${railWidth} ${sidebarCol} ${mainCol}`;
   }, [isCompact, isNarrow, isVoiceChatReplacingMembers, showRightColumn]);
 
+  // Mantém a reação de fala funcionando mesmo após mutar e desmutar a saída de áudio
   const audioActivityEntries = useMemo(() => {
     const list: Array<{ userId: string; stream: MediaStream | null; muted?: boolean }> = [];
     if (me?.id && call.session) {
       list.push({
         userId: me.id,
         stream: call.localStream,
-        muted: call.micMuted,
+        muted: call.micMuted || call.audioMuted,
       });
     }
     for (const peer of uniqueRemotePeers) {
       list.push({
         userId: peer.userId,
         stream: peer.stream,
-        muted: call.audioMuted,
+        muted: false,
       });
     }
     return list;
@@ -1361,7 +1360,6 @@ export function App() {
     return Array.from(baseIds);
   }, [activeVoiceChannelId, call.session?.targetId, me?.id, voiceParticipantsByChannel]);
 
-  // Monta os tiles sem recriar instâncias de MediaStream ao mudar quem está falando
   const voiceStageTiles = useMemo<VoiceStageTile[]>(() => {
     const tiles: VoiceStageTile[] = [];
 
@@ -2845,15 +2843,23 @@ export function App() {
   }
 
   async function handleOpenDmWithUser(targetUserId: string) {
-    if (!token) return;
-    const { dmChannelId } = await api.openOrCreateDm(targetUserId, token);
-    await refreshAll(token);
-    setIsAddFriendModalOpen(false);
-    setFriendSearchInput("");
-    setSearchResults([]);
-    setModalFriendFeedback("");
-    setViewMode("dm");
-    setActiveDmId(dmChannelId);
+    if (!token || !targetUserId) return;
+    try {
+      const res = await api.openOrCreateDm(targetUserId, token);
+      const dmChannelId = (res as { dmChannelId?: string; dm_channel_id?: string })?.dmChannelId ||
+        (res as { dmChannelId?: string; dm_channel_id?: string })?.dm_channel_id;
+      await refreshAll(token);
+      setIsAddFriendModalOpen(false);
+      setFriendSearchInput("");
+      setSearchResults([]);
+      setModalFriendFeedback("");
+      setViewMode("dm");
+      if (dmChannelId) {
+        setActiveDmId(dmChannelId);
+      }
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, "Não foi possível abrir a conversa direta."));
+    }
   }
 
   async function handleCreateServer(e: FormEvent) {
@@ -3205,7 +3211,6 @@ export function App() {
         boxSizing: "border-box",
       }}
     >
-      {/* Reprodução única de áudio para cada peer remoto (evita duplicação mesmo com vídeo) */}
       {uniqueRemotePeers.map((peer: RemotePeerStream) => (
         <RemoteAudioPlayer
           key={`remote-audio-${peer.userId}`}
@@ -3526,7 +3531,7 @@ export function App() {
                         </span>
                         <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
                           <button
-                            onClick={() => handleAccept(req.friendship_id)}
+                            onClick={() => void handleAccept(req.friendship_id)}
                             style={{
                               background: THEME.greenPrimary,
                               color: "#fff",
@@ -3539,7 +3544,7 @@ export function App() {
                             Aceitar
                           </button>
                           <button
-                            onClick={() => handleDecline(req.friendship_id)}
+                            onClick={() => void handleDecline(req.friendship_id)}
                             style={{
                               background: THEME.danger,
                               color: "#fff",
@@ -3565,59 +3570,78 @@ export function App() {
                   AMIGOS ({friends.length})
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  {friends.filter(Boolean).map((f) => (
-                    <div
-                      key={f.friendship_id}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 6,
-                        padding: "6px 8px",
-                        borderRadius: 6,
-                        background: THEME.railBg,
-                        fontSize: 12,
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                        <AvatarBadge
-                          src={getAvatarForUser(f.id, f.avatar_url)}
-                          label={f.display_name || f.username}
-                          size={26}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {f.display_name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 11,
-                              color: f.status === "online" ? THEME.accentInfo : THEME.textMuted,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                          >
-                            @{f.username} · {f.status}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => handleOpenDmWithUser(f.id!)}
+                  {friends.filter(Boolean).map((f) => {
+                    const targetUid = f.id || "";
+                    return (
+                      <div
+                        key={f.friendship_id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (targetUid) void handleOpenDmWithUser(targetUid);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.key === "Enter" || e.key === " ") && targetUid) {
+                            e.preventDefault();
+                            void handleOpenDmWithUser(targetUid);
+                          }
+                        }}
                         style={{
-                          flexShrink: 0,
-                          background: THEME.greenPrimary,
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: 4,
-                          padding: "4px 7px",
-                          cursor: "pointer",
-                          fontSize: 11,
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "6px 8px",
+                          borderRadius: 6,
+                          background: THEME.railBg,
+                          fontSize: 12,
+                          cursor: targetUid ? "pointer" : "default",
                         }}
                       >
-                        DM
-                      </button>
-                    </div>
-                  ))}
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
+                          <AvatarBadge
+                            src={getAvatarForUser(f.id, f.avatar_url)}
+                            label={f.display_name || f.username}
+                            size={26}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {f.display_name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: f.status === "online" ? THEME.accentInfo : THEME.textMuted,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              @{f.username} · {f.status}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (targetUid) void handleOpenDmWithUser(targetUid);
+                          }}
+                          style={{
+                            flexShrink: 0,
+                            background: THEME.greenPrimary,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: 4,
+                            padding: "4px 7px",
+                            cursor: "pointer",
+                            fontSize: 11,
+                          }}
+                        >
+                          DM
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -3634,7 +3658,10 @@ export function App() {
                     return (
                       <button
                         key={dm.dm_channel_id}
-                        onClick={() => setActiveDmId(dm.dm_channel_id)}
+                        onClick={() => {
+                          setViewMode("dm");
+                          setActiveDmId(dm.dm_channel_id);
+                        }}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -3885,6 +3912,13 @@ export function App() {
                             {participants.map((uid) => {
                               const isSelf = uid === me?.id;
                               const isSpeaking = speakingUserIds.has(uid);
+                              const peerState = call.remoteVoiceStates?.[uid];
+                              const isPeerAudioMuted = isSelf
+                                ? call.audioMuted
+                                : Boolean(peerState?.audioMuted);
+                              const isPeerMicMuted = isSelf
+                                ? call.micMuted || call.audioMuted
+                                : Boolean(peerState?.micMuted || peerState?.audioMuted);
 
                               return (
                                 <div
@@ -3940,115 +3974,143 @@ export function App() {
                                     </span>
                                   </div>
 
-                                  {isSelf && inThisVoice && (
-                                    <div
-                                      style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: 4,
-                                        flexShrink: 0,
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleToggleMicWithSound();
-                                        }}
-                                        title={
-                                          call.micMuted ? "Desmutar microfone" : "Mutar microfone"
-                                        }
-                                        aria-label={
-                                          call.micMuted ? "Desmutar microfone" : "Mutar microfone"
-                                        }
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {isPeerMicMuted && (
+                                      <span
+                                        title="Microfone mutado"
                                         style={{
-                                          width: 22,
-                                          height: 22,
-                                          borderRadius: 4,
-                                          border: `1px solid ${
-                                            call.micMuted
-                                              ? "rgba(248, 113, 113, 0.45)"
-                                              : THEME.border
-                                          }`,
-                                          background: call.micMuted
-                                            ? "rgba(220, 38, 38, 0.16)"
-                                            : THEME.surfaceBg,
-                                          color: call.micMuted ? "#f87171" : THEME.text,
+                                          color: "#f87171",
                                           display: "inline-flex",
                                           alignItems: "center",
-                                          justifyContent: "center",
-                                          cursor: "pointer",
-                                          padding: 0,
                                         }}
                                       >
-                                        <MicIcon muted={call.micMuted} size={12} />
-                                      </button>
+                                        <MicIcon muted size={12} />
+                                      </span>
+                                    )}
 
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleToggleAudioWithSound();
-                                        }}
-                                        title={
-                                          call.audioMuted
-                                            ? "Desmutar saída de áudio"
-                                            : "Mutar áudio (e microfone)"
-                                        }
-                                        aria-label={
-                                          call.audioMuted
-                                            ? "Desmutar saída de áudio"
-                                            : "Mutar áudio (e microfone)"
-                                        }
+                                    {isPeerAudioMuted && (
+                                      <span
+                                        title="Áudio de saída mutado"
                                         style={{
-                                          width: 22,
-                                          height: 22,
-                                          borderRadius: 4,
-                                          border: `1px solid ${
+                                          color: "#f87171",
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                        }}
+                                      >
+                                        <HeadphonesIcon muted size={12} />
+                                      </span>
+                                    )}
+
+                                    {isSelf && inThisVoice && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleMicWithSound();
+                                          }}
+                                          title={
+                                            call.micMuted ? "Desmutar microfone" : "Mutar microfone"
+                                          }
+                                          aria-label={
+                                            call.micMuted ? "Desmutar microfone" : "Mutar microfone"
+                                          }
+                                          style={{
+                                            width: 22,
+                                            height: 22,
+                                            borderRadius: 4,
+                                            border: `1px solid ${
+                                              call.micMuted
+                                                ? "rgba(248, 113, 113, 0.45)"
+                                                : THEME.border
+                                            }`,
+                                            background: call.micMuted
+                                              ? "rgba(220, 38, 38, 0.16)"
+                                              : THEME.surfaceBg,
+                                            color: call.micMuted ? "#f87171" : THEME.text,
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            cursor: "pointer",
+                                            padding: 0,
+                                          }}
+                                        >
+                                          <MicIcon muted={call.micMuted} size={12} />
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleAudioWithSound();
+                                          }}
+                                          title={
                                             call.audioMuted
-                                              ? "rgba(248, 113, 113, 0.45)"
-                                              : THEME.border
-                                          }`,
-                                          background: call.audioMuted
-                                            ? "rgba(220, 38, 38, 0.16)"
-                                            : THEME.surfaceBg,
-                                          color: call.audioMuted ? "#f87171" : THEME.text,
-                                          display: "inline-flex",
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          cursor: "pointer",
-                                          padding: 0,
-                                        }}
-                                      >
-                                        <HeadphonesIcon muted={call.audioMuted} size={12} />
-                                      </button>
+                                              ? "Desmutar saída de áudio"
+                                              : "Mutar áudio (e microfone)"
+                                          }
+                                          aria-label={
+                                            call.audioMuted
+                                              ? "Desmutar saída de áudio"
+                                              : "Mutar áudio (e microfone)"
+                                          }
+                                          style={{
+                                            width: 22,
+                                            height: 22,
+                                            borderRadius: 4,
+                                            border: `1px solid ${
+                                              call.audioMuted
+                                                ? "rgba(248, 113, 113, 0.45)"
+                                                : THEME.border
+                                            }`,
+                                            background: call.audioMuted
+                                              ? "rgba(220, 38, 38, 0.16)"
+                                              : THEME.surfaceBg,
+                                            color: call.audioMuted ? "#f87171" : THEME.text,
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            cursor: "pointer",
+                                            padding: 0,
+                                          }}
+                                        >
+                                          <HeadphonesIcon muted={call.audioMuted} size={12} />
+                                        </button>
 
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleLeaveActiveCall();
-                                        }}
-                                        title="Sair do canal de voz"
-                                        aria-label="Sair do canal de voz"
-                                        style={{
-                                          width: 22,
-                                          height: 22,
-                                          borderRadius: 4,
-                                          border: "none",
-                                          background: THEME.danger,
-                                          color: "#fff",
-                                          display: "inline-flex",
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          cursor: "pointer",
-                                          padding: 0,
-                                        }}
-                                      >
-                                        <PhoneHangupIcon size={12} />
-                                      </button>
-                                    </div>
-                                  )}
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleLeaveActiveCall();
+                                          }}
+                                          title="Sair do canal de voz"
+                                          aria-label="Sair do canal de voz"
+                                          style={{
+                                            width: 22,
+                                            height: 22,
+                                            borderRadius: 4,
+                                            border: "none",
+                                            background: THEME.danger,
+                                            color: "#fff",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            cursor: "pointer",
+                                            padding: 0,
+                                          }}
+                                        >
+                                          <PhoneHangupIcon size={12} />
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                               );
                             })}
