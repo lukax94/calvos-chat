@@ -52,6 +52,73 @@ export async function dmRoutes(app: FastifyInstance) {
     return { dms: res.rows };
   });
 
+  // Abre ou cria uma conversa direta (DM) 1:1 com outro usuário
+  app.post<{
+    Body: { targetUserId?: string; userId?: string; recipientId?: string };
+  }>("/dms", async (request, reply) => {
+    const myUserId = String((request.user as { sub?: string })?.sub || "").trim();
+    const body = request.body || {};
+    const targetUserId = String(
+      body.targetUserId || body.userId || body.recipientId || ""
+    ).trim();
+
+    if (!myUserId || !targetUserId || myUserId === targetUserId) {
+      return reply.status(400).send({ error: "targetUserId inválido." });
+    }
+
+    const targetCheck = await pool.query(`SELECT id FROM users WHERE id = $1`, [
+      targetUserId,
+    ]);
+    if (targetCheck.rowCount === 0) {
+      return reply.status(404).send({ error: "Usuário de destino não encontrado." });
+    }
+
+    const existingRes = await pool.query(
+      `SELECT dp1.dm_channel_id
+       FROM dm_participants dp1
+       JOIN dm_participants dp2 ON dp2.dm_channel_id = dp1.dm_channel_id
+       JOIN dm_channels dc ON dc.id = dp1.dm_channel_id
+       WHERE dp1.user_id = $1
+         AND dp2.user_id = $2
+         AND (
+           SELECT COUNT(*)
+           FROM dm_participants dp_cnt
+           WHERE dp_cnt.dm_channel_id = dp1.dm_channel_id
+         ) = 2
+       LIMIT 1`,
+      [myUserId, targetUserId]
+    );
+
+    if (existingRes.rows[0]?.dm_channel_id) {
+      return reply.send({ dmChannelId: existingRes.rows[0].dm_channel_id });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const dmRes = await client.query(
+        `INSERT INTO dm_channels DEFAULT VALUES RETURNING id`
+      );
+      const dmChannelId = dmRes.rows[0].id as string;
+
+      await client.query(
+        `INSERT INTO dm_participants (dm_channel_id, user_id)
+         VALUES ($1, $2), ($1, $3)`,
+        [dmChannelId, myUserId, targetUserId]
+      );
+
+      await client.query("COMMIT");
+      return reply.status(201).send({ dmChannelId });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      request.log.error(err);
+      return reply.status(500).send({ error: "Erro ao criar conversa direta." });
+    } finally {
+      client.release();
+    }
+  });
+
   // Lista mensagens de uma DM
   app.get<{ Params: { dmId: string }; Querystring: { limit?: string } }>(
     "/dms/:dmId/messages",
