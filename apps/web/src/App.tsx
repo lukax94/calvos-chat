@@ -146,7 +146,9 @@ function RemoteAudioPlayer({
       el.srcObject = null;
       return;
     }
-    el.srcObject = stream;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
     void el.play().catch(() => {});
   }, [stream]);
 
@@ -283,9 +285,7 @@ function VoiceParticipantCard({
   label,
   avatarSrc,
   stream,
-  audioOutputId,
   volumePercent = 100,
-  muted = false,
   isLocal = false,
   isVideo = false,
   speaking = false,
@@ -297,9 +297,7 @@ function VoiceParticipantCard({
   label: string;
   avatarSrc?: string | null;
   stream?: MediaStream | null;
-  audioOutputId?: string;
   volumePercent?: number;
-  muted?: boolean;
   isLocal?: boolean;
   isVideo?: boolean;
   speaking?: boolean;
@@ -316,17 +314,16 @@ function VoiceParticipantCard({
     const el = mediaRef.current;
     if (!el) return;
     if (!stream || !isVideo) {
-      el.srcObject = null;
+      if (el.srcObject) el.srcObject = null;
       return;
     }
-    el.srcObject = stream;
-    void el.play().catch(() => {});
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    if (el.paused) {
+      void el.play().catch(() => {});
+    }
   }, [stream, isVideo]);
-
-  useEffect(() => {
-    if (!audioOutputId) return;
-    void applyAudioOutputDevice(mediaRef.current, audioOutputId);
-  }, [audioOutputId, stream]);
 
   useEffect(() => {
     function onFullscreenChange() {
@@ -349,14 +346,6 @@ function VoiceParticipantCard({
       console.error("[Fullscreen] Falha ao alternar tela cheia:", err);
     }
   }
-
-  usePeerVolumeGain({
-    stream: isLocal ? null : stream,
-    volumePercent,
-    muted,
-    audioOutputId,
-    fallbackAudioRef: mediaRef,
-  });
 
   const minCardHeight = isCardFullscreen ? "100vh" : spotlight ? 340 : 200;
   const maxCardHeight = isCardFullscreen ? "100vh" : spotlight ? 540 : 380;
@@ -801,6 +790,14 @@ function useWindowWidth() {
   return width;
 }
 
+type CachedTileStreamEntry = {
+  trackId: string;
+  stream: MediaStream;
+};
+
+type TileStreamCacheMap = Map<string, CachedTileStreamEntry>;
+
+
 export function App() {
   const initialNav = useMemo(() => loadPersistedNav(), []);
   const windowWidth = useWindowWidth();
@@ -947,6 +944,31 @@ export function App() {
     isRinging: Boolean(call.incomingCall && !call.session),
   });
 
+  // Deduplica peers remotos por userId para tocar cada áudio remoto apenas uma vez
+  const uniqueRemotePeers = useMemo(() => {
+    const byUser = new Map<string, RemotePeerStream>();
+    for (const peer of call.remotePeers) {
+      if (!peer?.userId || !peer?.stream) continue;
+      if (!byUser.has(peer.userId)) {
+        byUser.set(peer.userId, peer);
+      }
+    }
+    return Array.from(byUser.values());
+  }, [call.remotePeers]);
+
+ // Cache estável de sub-streams de vídeo/tela para não recriar MediaStream em re-renders de fala
+  const tileStreamCacheRef = useRef<TileStreamCacheMap>(new Map());
+
+  function getCachedTrackStream(cacheKey: string, track: MediaStreamTrack): MediaStream {
+    const existing = tileStreamCacheRef.current.get(cacheKey);
+    if (existing && existing.trackId === track.id && existing.stream.active) {
+      return existing.stream;
+    }
+    const created = new MediaStream([track]);
+    tileStreamCacheRef.current.set(cacheKey, { trackId: track.id, stream: created });
+    return created;
+  }
+
   useEffect(() => {
     if (call.session?.scope === "voice") {
       setPersistedVoiceChannelId(call.session.targetId);
@@ -1006,7 +1028,7 @@ export function App() {
         muted: call.micMuted,
       });
     }
-    for (const peer of call.remotePeers) {
+    for (const peer of uniqueRemotePeers) {
       list.push({
         userId: peer.userId,
         stream: peer.stream,
@@ -1014,7 +1036,7 @@ export function App() {
       });
     }
     return list;
-  }, [call.audioMuted, call.localStream, call.micMuted, call.remotePeers, call.session, me?.id]);
+  }, [call.audioMuted, call.localStream, call.micMuted, call.session, me?.id, uniqueRemotePeers]);
 
   const speakingUserIds = useVoiceActivity(audioActivityEntries);
 
@@ -1339,6 +1361,7 @@ export function App() {
     return Array.from(baseIds);
   }, [activeVoiceChannelId, call.session?.targetId, me?.id, voiceParticipantsByChannel]);
 
+  // Monta os tiles sem recriar instâncias de MediaStream ao mudar quem está falando
   const voiceStageTiles = useMemo<VoiceStageTile[]>(() => {
     const tiles: VoiceStageTile[] = [];
 
@@ -1363,7 +1386,7 @@ export function App() {
             userId: uid,
             label: `${baseLabel} · Câmera`,
             isLocal: true,
-            stream: new MediaStream(camTracks),
+            stream: call.cameraStream || getCachedTrackStream(`${uid}:cam`, camTracks[0]),
             isVideo: true,
             badgeText: "CÂMERA",
           });
@@ -1372,7 +1395,7 @@ export function App() {
             userId: uid,
             label: `${baseLabel} · Tela`,
             isLocal: true,
-            stream: new MediaStream(scrTracks),
+            stream: call.screenStream || getCachedTrackStream(`${uid}:scr`, scrTracks[0]),
             isVideo: true,
             badgeText: "TELA",
           });
@@ -1382,7 +1405,7 @@ export function App() {
             userId: uid,
             label: baseLabel,
             isLocal: true,
-            stream: new MediaStream(scrTracks),
+            stream: call.screenStream || getCachedTrackStream(`${uid}:scr`, scrTracks[0]),
             isVideo: true,
             badgeText: "TELA",
           });
@@ -1392,7 +1415,7 @@ export function App() {
             userId: uid,
             label: baseLabel,
             isLocal: true,
-            stream: new MediaStream(camTracks),
+            stream: call.cameraStream || getCachedTrackStream(`${uid}:cam`, camTracks[0]),
             isVideo: true,
             badgeText: "CÂMERA",
           });
@@ -1404,11 +1427,10 @@ export function App() {
             isLocal: true,
             stream: call.localStream,
             isVideo: false,
-            badgeText: speakingUserIds.has(uid) ? "FALANDO" : undefined,
           });
         }
       } else {
-        const peerEntries = call.remotePeers.filter((p) => p.userId === uid);
+        const peerEntries = uniqueRemotePeers.filter((p) => p.userId === uid);
         const allVideoTracks: MediaStreamTrack[] = [];
         for (const pe of peerEntries) {
           for (const vt of pe.stream.getVideoTracks()) {
@@ -1431,7 +1453,7 @@ export function App() {
               userId: uid,
               label: `${baseLabel} · ${isScreenLike ? "Tela" : "Câmera"}`,
               isLocal: false,
-              stream: new MediaStream([track]),
+              stream: getCachedTrackStream(`${uid}:vid:${track.id}`, track),
               isVideo: true,
               badgeText: isScreenLike ? "TELA" : "CÂMERA",
             });
@@ -1444,7 +1466,7 @@ export function App() {
             userId: uid,
             label: baseLabel,
             isLocal: false,
-            stream: new MediaStream([vt]),
+            stream: getCachedTrackStream(`${uid}:main-vid:${vt.id}`, vt),
             isVideo: true,
             badgeText: isScreenLike ? "TELA" : "VÍDEO",
           });
@@ -1456,7 +1478,6 @@ export function App() {
             isLocal: false,
             stream: peerEntries[0]?.stream || null,
             isVideo: false,
-            badgeText: speakingUserIds.has(uid) ? "FALANDO" : undefined,
           });
         }
       }
@@ -1467,13 +1488,12 @@ export function App() {
     call.cameraEnabled,
     call.cameraStream,
     call.localStream,
-    call.remotePeers,
     call.screenSharing,
     call.screenStream,
     me?.display_name,
     me?.id,
     me?.username,
-    speakingUserIds,
+    uniqueRemotePeers,
     voiceStageParticipants,
   ]);
 
@@ -3185,8 +3205,8 @@ export function App() {
         boxSizing: "border-box",
       }}
     >
-      {/* Reprodução dedicada de áudio para todos os peers remotos (com ou sem vídeo) */}
-      {call.remotePeers.map((peer: RemotePeerStream) => (
+      {/* Reprodução única de áudio para cada peer remoto (evita duplicação mesmo com vídeo) */}
+      {uniqueRemotePeers.map((peer: RemotePeerStream) => (
         <RemoteAudioPlayer
           key={`remote-audio-${peer.userId}`}
           stream={peer.stream}
@@ -5458,7 +5478,7 @@ export function App() {
               style={{
                 display: "grid",
                 gridTemplateColumns:
-                  call.remotePeers.length + (hasLocalVideo ? 1 : 0) >= 2
+                  uniqueRemotePeers.length + (hasLocalVideo ? 1 : 0) >= 2
                     ? "repeat(auto-fit, minmax(220px, 1fr))"
                     : "minmax(220px, 520px)",
                 justifyContent: "center",
@@ -5470,8 +5490,6 @@ export function App() {
                   label={getPeerLabel(me?.id || "me")}
                   avatarSrc={getAvatarForUser(me?.id, me?.avatar_url)}
                   stream={call.localStream}
-                  audioOutputId={mediaDevices.prefs.audioOutputId}
-                  muted
                   isLocal
                   isVideo
                   speaking={Boolean(me?.id && speakingUserIds.has(me.id))}
@@ -5479,7 +5497,7 @@ export function App() {
                 />
               )}
 
-              {call.remotePeers.map((peer: RemotePeerStream) => {
+              {uniqueRemotePeers.map((peer: RemotePeerStream) => {
                 const remoteHasVideo = peer.stream
                   .getVideoTracks()
                   .some((t) => t.readyState === "live" && !t.muted);
@@ -5489,9 +5507,7 @@ export function App() {
                     label={getPeerLabel(peer.userId)}
                     avatarSrc={getAvatarForUser(peer.userId)}
                     stream={peer.stream}
-                    audioOutputId={mediaDevices.prefs.audioOutputId}
                     volumePercent={peerVolumes[peer.userId] ?? 100}
-                    muted={call.audioMuted}
                     isVideo={remoteHasVideo}
                     speaking={speakingUserIds.has(peer.userId)}
                     badgeText={remoteHasVideo ? "VÍDEO" : undefined}
@@ -5724,9 +5740,7 @@ export function App() {
                     label={effectiveSpotlightTile.label}
                     avatarSrc={getAvatarForUser(effectiveSpotlightTile.userId)}
                     stream={effectiveSpotlightTile.stream}
-                    audioOutputId={mediaDevices.prefs.audioOutputId}
                     volumePercent={peerVolumes[effectiveSpotlightTile.userId] ?? 100}
-                    muted={effectiveSpotlightTile.isLocal ? true : call.audioMuted}
                     isLocal={effectiveSpotlightTile.isLocal}
                     isVideo={effectiveSpotlightTile.isVideo}
                     speaking={speakingUserIds.has(effectiveSpotlightTile.userId)}
@@ -5761,9 +5775,7 @@ export function App() {
                           label={tile.label}
                           avatarSrc={getAvatarForUser(tile.userId)}
                           stream={tile.stream}
-                          audioOutputId={mediaDevices.prefs.audioOutputId}
                           volumePercent={peerVolumes[tile.userId] ?? 100}
-                          muted={tile.isLocal ? true : call.audioMuted}
                           isLocal={tile.isLocal}
                           isVideo={tile.isVideo}
                           speaking={speakingUserIds.has(tile.userId)}
@@ -5801,9 +5813,7 @@ export function App() {
                       label={tile.label}
                       avatarSrc={getAvatarForUser(tile.userId)}
                       stream={tile.stream}
-                      audioOutputId={mediaDevices.prefs.audioOutputId}
                       volumePercent={peerVolumes[tile.userId] ?? 100}
-                      muted={tile.isLocal ? true : call.audioMuted}
                       isLocal={tile.isLocal}
                       isVideo={tile.isVideo}
                       speaking={speakingUserIds.has(tile.userId)}
