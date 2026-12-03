@@ -107,6 +107,17 @@ export type ChatMessageItem = {
 export type ChatMessage = ChatMessageItem;
 export type ChannelMessage = ChatMessageItem;
 
+type OpenDmResponse = {
+  dmChannelId?: string;
+  dm_channel_id?: string;
+  id?: string;
+  dm?: {
+    id?: string;
+    dm_channel_id?: string;
+    dmChannelId?: string;
+  };
+};
+
 async function apiFetch<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string>),
@@ -125,9 +136,22 @@ async function apiFetch<T>(path: string, init: RequestInit = {}, token?: string)
     headers,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => "");
+  let data: Record<string, unknown> = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = { message: rawText };
+    }
+  }
+
   if (!res.ok) {
-    throw new Error(data.error || `Erro HTTP ${res.status}`);
+    const errMsg =
+      (typeof data.error === "string" && data.error) ||
+      (typeof data.message === "string" && data.message) ||
+      `Erro HTTP ${res.status}`;
+    throw new Error(errMsg);
   }
 
   return data as T;
@@ -207,14 +231,28 @@ export async function searchUsers(query: string, token: string) {
 }
 
 export async function openOrCreateDm(targetUserId: string, token: string) {
-  return apiFetch<{ dmChannelId: string }>(
+  const res = await apiFetch<OpenDmResponse>(
     "/dms",
     {
       method: "POST",
-      body: JSON.stringify({ targetUserId }),
+      body: JSON.stringify({ targetUserId, userId: targetUserId }),
     },
     token
   );
+
+  const dmChannelId =
+    res.dmChannelId ||
+    res.dm_channel_id ||
+    res.dm?.dmChannelId ||
+    res.dm?.dm_channel_id ||
+    res.dm?.id ||
+    res.id ||
+    "";
+
+  return {
+    ...res,
+    dmChannelId,
+  };
 }
 
 export async function fetchServers(token: string) {
