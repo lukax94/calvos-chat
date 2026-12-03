@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+﻿﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   api,
   type ChannelItem,
@@ -19,11 +19,16 @@ import { applyAudioOutputDevice, useMediaDevices } from "./hooks/useMediaDevices
 import { usePeerVolumeGain } from "./hooks/usePeerVolumeGain";
 import { useSoundEffects } from "./hooks/useSoundEffects";
 import { ImageCropEditor } from "./components/ImageCropEditor";
+import { SplashScreen } from "./components/SplashScreen";
 
 const TOKEN_STORAGE_KEY = "calvos_chat_token";
 const HIDDEN_MESSAGES_STORAGE_KEY = "calvos_chat_hidden_messages_v1";
 const SESSION_NAV_STORAGE_KEY = "calvos_chat_nav_v1";
 const AVATARS_STORAGE_KEY = "calvos_chat_avatars_v1";
+const MSG_CACHE_STORAGE_KEY = "calvos_chat_msg_cache_v1";
+
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutos sem interação -> ausente
+const WEB_AWAY_AWAY_OFFLINE_MS = 20 * 60 * 1000; // 20 minutos após fechar/sair da aba web -> offline
 
 const THEME = {
   railBg: "#090c0f",
@@ -115,6 +120,12 @@ interface PersistedNavState {
   activeServerId?: string | null;
   activeChannelId?: string | null;
   activeVoiceChannelId?: string | null;
+}
+
+interface ReplyMeta {
+  id: string;
+  author: string;
+  preview: string;
 }
 
 function formatRemainingDuration(expiresAtIso: string, nowMs: number): string {
@@ -735,6 +746,144 @@ function PlusIcon({ size = 20 }: { size?: number }) {
   );
 }
 
+function ReplyArrowIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="9 17 4 12 9 7" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </svg>
+  );
+}
+
+function extractReplyMeta(msg: unknown): ReplyMeta | null {
+  if (!msg || typeof msg !== "object") return null;
+  const anyMsg = msg as Record<string, unknown>;
+  const replyObj =
+    (anyMsg.reply_to && typeof anyMsg.reply_to === "object"
+      ? (anyMsg.reply_to as Record<string, unknown>)
+      : null) ||
+    (anyMsg.replyTo && typeof anyMsg.replyTo === "object"
+      ? (anyMsg.replyTo as Record<string, unknown>)
+      : null);
+
+  const id = String(
+    replyObj?.id ??
+      replyObj?.messageId ??
+      anyMsg.reply_to_id ??
+      anyMsg.replyToId ??
+      ""
+  ).trim();
+  const author = String(
+    replyObj?.author ??
+      replyObj?.authorName ??
+      anyMsg.reply_to_author ??
+      anyMsg.replyToAuthor ??
+      ""
+  ).trim();
+  const preview = String(
+    replyObj?.preview ??
+      replyObj?.content ??
+      anyMsg.reply_to_preview ??
+      anyMsg.replyToPreview ??
+      ""
+  ).trim();
+
+  if (!id && !author && !preview) return null;
+  return {
+    id: id || "ref",
+    author: author || "mensagem",
+    preview: preview || "Mensagem original",
+  };
+}
+
+function renderFormattedMessageContent(text: string, currentUsername?: string | null) {
+  const tokenRegex = /(https?:\/\/[^\s<]+|@todos|@[a-zA-Z0-9_.-]+)/g;
+  const parts = text.split(tokenRegex);
+  const normalizedMe = (currentUsername || "").replace(/^@/, "").toLowerCase();
+
+  return parts.map((part, index) => {
+    if (!part) return null;
+
+    if (/^https?:\/\/[^\s<]+$/.test(part)) {
+      const cleanUrl = part.replace(/[.,!?;:]+$/, "");
+      const trailingPunct = part.slice(cleanUrl.length);
+
+      return (
+        <span key={`tok-${index}`}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              color: THEME.accentInfo,
+              textDecoration: "underline",
+              wordBreak: "break-all",
+            }}
+          >
+            {cleanUrl}
+          </a>
+          {trailingPunct}
+        </span>
+      );
+    }
+
+    if (/^@todos$/i.test(part)) {
+      return (
+        <span
+          key={`tok-${index}`}
+          style={{
+            background: "rgba(250, 204, 21, 0.16)",
+            color: "#fde047",
+            border: "1px solid rgba(250, 204, 21, 0.35)",
+            borderRadius: 4,
+            padding: "0 5px",
+            fontWeight: 700,
+            fontSize: "0.95em",
+          }}
+        >
+          {part}
+        </span>
+      );
+    }
+
+    if (/^@[a-zA-Z0-9_.-]+$/.test(part)) {
+      const handle = part.slice(1).toLowerCase();
+      const isMentioningMe = Boolean(normalizedMe && handle === normalizedMe);
+      return (
+        <span
+          key={`tok-${index}`}
+          style={{
+            background: isMentioningMe ? "rgba(74, 222, 128, 0.22)" : "rgba(74, 222, 128, 0.12)",
+            color: THEME.accentInfo,
+            border: isMentioningMe
+              ? `1px solid ${THEME.accentInfo}`
+              : "1px solid rgba(74, 222, 128, 0.28)",
+            borderRadius: 4,
+            padding: "0 5px",
+            fontWeight: isMentioningMe ? 700 : 600,
+            fontSize: "0.95em",
+          }}
+        >
+          {part}
+        </span>
+      );
+    }
+
+    return <span key={`tok-${index}`}>{part}</span>;
+  });
+}
+
 function getEditedTimestamp(msg: MessageWithMeta): string | null | undefined {
   return msg.edited_at ?? msg.editedAt;
 }
@@ -781,6 +930,47 @@ function loadAvatarsMap(): AvatarsMap {
   }
 }
 
+interface MessageCacheStore {
+  dms: Record<string, ChatMessage[]>;
+  channels: Record<string, ChannelMessage[]>;
+}
+
+function loadMessageCache(): MessageCacheStore {
+  try {
+    const raw = localStorage.getItem(MSG_CACHE_STORAGE_KEY);
+    if (!raw) return { dms: {}, channels: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      dms: typeof parsed?.dms === "object" && parsed.dms !== null ? parsed.dms : {},
+      channels:
+        typeof parsed?.channels === "object" && parsed.channels !== null ? parsed.channels : {},
+    };
+  } catch {
+    return { dms: {}, channels: {} };
+  }
+}
+
+function mergeMessagesById<T extends { id: string; created_at?: string }>(
+  existing: T[],
+  incoming: T[]
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of existing) {
+    if (item?.id) map.set(item.id, item);
+  }
+  for (const item of incoming) {
+    if (item?.id) {
+      const prev = map.get(item.id);
+      map.set(item.id, prev ? { ...prev, ...item } : item);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return ta - tb;
+  });
+}
+
 function useWindowWidth() {
   const [width, setWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280
@@ -800,9 +990,16 @@ function useWindowWidth() {
 export function App() {
   const initialNav = useMemo(() => loadPersistedNav(), []);
   const windowWidth = useWindowWidth();
+  const isDesktopApp = Boolean(window.calvosDesktop?.isDesktop);
 
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [me, setMe] = useState<UserProfile | null>(null);
+  const meRef = useRef<UserProfile | null>(null);
+  meRef.current = me;
+  const [isUserAway, setIsUserAway] = useState(false);
+  const [showSplash, setShowSplash] = useState(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false);
+  const [initialDataLoaded, setInitialDataLoaded] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -880,11 +1077,23 @@ export function App() {
   const [sentUserIds, setSentUserIds] = useState<Set<string>>(new Set());
   const [modalFriendFeedback, setModalFriendFeedback] = useState("");
 
-  const [dms, setDms] = useState<DmChannelSummary[]>([]);
+  const initialMsgCache = useMemo(() => loadMessageCache(), []);
+  const [dms, setDms] = useState<DmChannelSummary[]>(() => {
+    try {
+      const raw = localStorage.getItem("calvos_chat_dms_v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [activeDmId, setActiveDmId] = useState<string | null>(initialNav.activeDmId ?? null);
   const activeDmIdRef = useRef<string | null>(null);
   activeDmIdRef.current = activeDmId;
-  const [dmMessages, setDmMessages] = useState<ChatMessage[]>([]);
+  const [dmMessages, setDmMessages] = useState<ChatMessage[]>(() =>
+    initialNav.activeDmId ? initialMsgCache.dms[initialNav.activeDmId] || [] : []
+  );
 
   const [servers, setServers] = useState<ServerItem[]>([]);
   const serversRef = useRef<ServerItem[]>([]);
@@ -906,7 +1115,9 @@ export function App() {
   const voiceChatChannelIdRef = useRef<string | null>(null);
   voiceChatChannelIdRef.current = voiceChatChannelId;
 
-  const [channelMessages, setChannelMessages] = useState<ChannelMessage[]>([]);
+  const [channelMessages, setChannelMessages] = useState<ChannelMessage[]>(() =>
+    initialNav.activeChannelId ? initialMsgCache.channels[initialNav.activeChannelId] || [] : []
+  );
   const [isCreatingServer, setIsCreatingServer] = useState(false);
   const [isCreatingChannel, setIsCreatingChannel] = useState(false);
   const [isAddingMember, setIsAddingMember] = useState(false);
@@ -928,6 +1139,18 @@ export function App() {
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget | null>(null);
   const [hiddenByUser, setHiddenByUser] = useState<HiddenMessagesMap>(() => loadHiddenMessages());
 
+  const [replyingTo, setReplyingTo] = useState<ReplyMeta | null>(null);
+  const [replyMetaByMessageId, setReplyMetaByMessageId] = useState<Record<string, ReplyMeta>>({});
+  const pendingOutboundRepliesRef = useRef<
+    Array<{ scope: "dm" | "channel"; targetId: string; content: string; reply: ReplyMeta }>
+  >([]);
+  const lastReplyByTargetRef = useRef<Record<string, ReplyMeta>>({});
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStartIndex, setMentionStartIndex] = useState<number | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const mainInputRef = useRef<HTMLInputElement | null>(null);
+  const messageDomRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
   const [draft, setDraft] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -943,6 +1166,16 @@ export function App() {
     enabled: !call.audioMuted,
     isRinging: Boolean(call.incomingCall && !call.session),
   });
+
+  const isInVoiceChannel = call.session?.scope === "voice";
+  const isInVoiceChannelRef = useRef(isInVoiceChannel);
+  isInVoiceChannelRef.current = isInVoiceChannel;
+
+  const isDesktopAppRef = useRef(isDesktopApp);
+  isDesktopAppRef.current = isDesktopApp;
+
+  const idleTimerRef = useRef<number | null>(null);
+  const webAwayOfflineTimerRef = useRef<number | null>(null);
 
   const uniqueRemotePeers = useMemo(() => {
     const byUser = new Map<string, RemotePeerStream>();
@@ -967,11 +1200,145 @@ export function App() {
     return created;
   }
 
+  function removeUserFromVoiceState(userId: string, channelId?: string) {
+    setVoiceParticipantsByChannel((prev) => {
+      const next: Record<string, string[]> = {};
+      for (const [chId, ids] of Object.entries(prev)) {
+        if (!channelId || chId === channelId) {
+          next[chId] = ids.filter((id) => id !== userId);
+        } else {
+          next[chId] = ids;
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleLeaveActiveCall() {
+    if (call.session?.scope === "voice" && me?.id) {
+      removeUserFromVoiceState(me.id, call.session.targetId);
+      setPersistedVoiceChannelId(null);
+    }
+    setIsScreenShareMenuOpen(false);
+    setSpotlightTileKey(null);
+    call.leaveCall();
+  }
+
   useEffect(() => {
     if (call.session?.scope === "voice") {
       setPersistedVoiceChannelId(call.session.targetId);
     }
   }, [call.session]);
+
+  useEffect(() => {
+    if (!token) {
+      setIsUserAway(false);
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      if (webAwayOfflineTimerRef.current) {
+        window.clearTimeout(webAwayOfflineTimerRef.current);
+        webAwayOfflineTimerRef.current = null;
+      }
+      return;
+    }
+
+    function clearWebOfflineTimer() {
+      if (webAwayOfflineTimerRef.current) {
+        window.clearTimeout(webAwayOfflineTimerRef.current);
+        webAwayOfflineTimerRef.current = null;
+      }
+    }
+
+    function scheduleIdleTimer() {
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+
+      if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
+        setIsUserAway(false);
+        return;
+      }
+
+      idleTimerRef.current = window.setTimeout(() => {
+        if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
+          setIsUserAway(false);
+          return;
+        }
+        setIsUserAway(true);
+      }, IDLE_TIMEOUT_MS);
+    }
+
+    function handleUserActivity() {
+      clearWebOfflineTimer();
+      setIsUserAway(false);
+      scheduleIdleTimer();
+    }
+
+    function handleVisibilityOrPageHide() {
+      if (isDesktopAppRef.current) {
+        return;
+      }
+
+      const hidden = document.visibilityState === "hidden";
+      if (hidden) {
+        setIsUserAway(true);
+        clearWebOfflineTimer();
+        webAwayOfflineTimerRef.current = window.setTimeout(() => {
+          chatSocket.sendPresence("offline");
+          setIsUserAway(false);
+        }, WEB_AWAY_AWAY_OFFLINE_MS);
+      } else {
+        handleUserActivity();
+      }
+    }
+
+    scheduleIdleTimer();
+
+    const events: Array<keyof WindowEventMap> = [
+      "mousemove",
+      "keydown",
+      "pointerdown",
+      "scroll",
+      "focus",
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, handleUserActivity, { passive: true });
+    }
+    document.addEventListener("visibilitychange", handleVisibilityOrPageHide);
+    window.addEventListener("pagehide", handleVisibilityOrPageHide);
+
+    return () => {
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      clearWebOfflineTimer();
+      for (const ev of events) {
+        window.removeEventListener(ev, handleUserActivity);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityOrPageHide);
+      window.removeEventListener("pagehide", handleVisibilityOrPageHide);
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (isDesktopApp && isInVoiceChannel) {
+      setIsUserAway(false);
+    }
+  }, [isDesktopApp, isInVoiceChannel]);
+
+  useEffect(() => {
+    const unsubscribe = window.calvosDesktop?.onBeforeQuit?.(() => {
+      chatSocket.sendPresence("offline");
+      setIsUserAway(false);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   function handleToggleMicWithSound() {
     const nextMuted = !call.micMuted;
@@ -1106,7 +1473,7 @@ export function App() {
     try {
       localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(avatarsByUser));
     } catch {
-      // ignora erro de quota
+      // ignora erro de cota
     }
   }, [avatarsByUser]);
 
@@ -1114,9 +1481,32 @@ export function App() {
     try {
       localStorage.setItem(HIDDEN_MESSAGES_STORAGE_KEY, JSON.stringify(hiddenByUser));
     } catch {
-      // ignora erro de quota do localStorage
+      // ignora erro de cota do localStorage
     }
   }, [hiddenByUser]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("calvos_chat_dms_v1", JSON.stringify(dms));
+    } catch {
+      // ignora erro de cota
+    }
+  }, [dms]);
+
+  useEffect(() => {
+    try {
+      const current = loadMessageCache();
+      if (activeDmId && dmMessages.length > 0) {
+        current.dms[activeDmId] = dmMessages.slice(-200);
+      }
+      if (activeChannelId && channelMessages.length > 0) {
+        current.channels[activeChannelId] = channelMessages.slice(-200);
+      }
+      localStorage.setItem(MSG_CACHE_STORAGE_KEY, JSON.stringify(current));
+    } catch {
+      // ignora erro de cota
+    }
+  }, [activeChannelId, activeDmId, channelMessages, dmMessages]);
 
   useEffect(() => {
     try {
@@ -1129,7 +1519,7 @@ export function App() {
       };
       sessionStorage.setItem(SESSION_NAV_STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // ignora erro de quota do sessionStorage
+      // ignora erro de cota do sessionStorage
     }
   }, [viewMode, activeDmId, activeServerId, activeChannelId, persistedVoiceChannelId]);
 
@@ -1156,7 +1546,7 @@ export function App() {
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setModalFriendFeedback(getErrorMessage(err, "Erro ao buscar utilizadores."));
+          setModalFriendFeedback(getErrorMessage(err, "Erro ao buscar usuários."));
         })
         .finally(() => {
           if (!cancelled) setIsSearchingUsers(false);
@@ -1268,7 +1658,6 @@ export function App() {
   );
 
   const isActiveChannelVoice = activeChannel?.type === "voice";
-  const isInVoiceChannel = call.session?.scope === "voice";
   const isConnectedToActiveVoiceChannel =
     isInVoiceChannel && Boolean(activeChannel && call.session?.targetId === activeChannel.id);
 
@@ -1328,7 +1717,7 @@ export function App() {
       }
     }
     return map;
-  }, [dms, friends, me, serverMembers]);
+  }, [dms, friends, serverMembers]);
 
   const memberAvatarById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1348,6 +1737,11 @@ export function App() {
     }
     return map;
   }, [dms, friends, me, serverMembers]);
+
+  function getPeerLabel(peerId: string) {
+    if (peerId === me?.id) return `${me.display_name || me.username} (você)`;
+    return memberNameById.get(peerId) || `Usuário ${peerId.slice(0, 6)}`;
+  }
 
   const voiceStageParticipants = useMemo(() => {
     if (!activeVoiceChannelId) return [];
@@ -1490,6 +1884,7 @@ export function App() {
     me?.display_name,
     me?.id,
     me?.username,
+    memberNameById,
     uniqueRemotePeers,
     voiceStageParticipants,
   ]);
@@ -1503,6 +1898,134 @@ export function App() {
     if (!effectiveSpotlightTile) return [];
     return voiceStageTiles.filter((t) => t.key !== effectiveSpotlightTile.key);
   }, [effectiveSpotlightTile, voiceStageTiles]);
+
+  const mentionCandidates = useMemo(() => {
+    const items: Array<{ id: string; handle: string; label: string; isAll?: boolean }> = [];
+    if (viewMode === "server") {
+      items.push({
+        id: "__all__",
+        handle: "todos",
+        label: "Notificar todos os membros do servidor",
+        isAll: true,
+      });
+      for (const m of serverMembers) {
+        if (!m?.username || m.id === me?.id) continue;
+        items.push({
+          id: m.id,
+          handle: m.username,
+          label: m.display_name || m.username,
+        });
+      }
+    } else if (viewMode === "dm") {
+      for (const p of otherParticipants) {
+        if (!p?.username) continue;
+        items.push({
+          id: p.id,
+          handle: p.username,
+          label: p.displayName || p.display_name || p.username,
+        });
+      }
+    }
+
+    if (mentionQuery === null) return items;
+    const q = mentionQuery.toLowerCase();
+    return items.filter(
+      (it) =>
+        it.handle.toLowerCase().includes(q) || it.label.toLowerCase().includes(q)
+    );
+  }, [me?.id, mentionQuery, otherParticipants, serverMembers, viewMode]);
+
+  useEffect(() => {
+    setMentionActiveIndex(0);
+  }, [mentionQuery, viewMode]);
+
+  function updateDraftAndMentions(nextValue: string, caretPos: number | null) {
+    setDraft(nextValue);
+    const cursor = caretPos ?? nextValue.length;
+    const beforeCaret = nextValue.slice(0, cursor);
+    const match = /(?:^|\s)@([a-zA-Z0-9_.-]*)$/.exec(beforeCaret);
+    if (match) {
+      const fullAtStart = beforeCaret.lastIndexOf("@");
+      setMentionStartIndex(fullAtStart);
+      setMentionQuery(match[1] ?? "");
+    } else {
+      setMentionStartIndex(null);
+      setMentionQuery(null);
+    }
+  }
+
+  function handleSelectMention(handle: string) {
+    if (mentionStartIndex === null) {
+      setDraft((prev) => `${prev}@${handle} `);
+      setMentionQuery(null);
+      return;
+    }
+    const before = draft.slice(0, mentionStartIndex);
+    const after = draft.slice(
+      mentionStartIndex + 1 + (mentionQuery ? mentionQuery.length : 0)
+    );
+    const inserted = `${before}@${handle} ${after.replace(/^\s+/, "")}`;
+    setDraft(inserted);
+    setMentionStartIndex(null);
+    setMentionQuery(null);
+    window.requestAnimationFrame(() => {
+      mainInputRef.current?.focus();
+    });
+  }
+
+  function checkMentionNotification(content: string, authorId?: string | null) {
+    if (!me?.id || !authorId || authorId === me.id) return;
+    const myHandle = (me.username || "").toLowerCase();
+    const hasTodos = /(?:^|\s)@todos(?=$|\s|[.,!?;:])/i.test(content);
+    const hasDirectMention =
+      Boolean(myHandle) &&
+      new RegExp(
+        `(?:^|\s)@${myHandle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|\s|[.,!?;:])`,
+        "i"
+      ).test(content);
+
+    if (hasTodos || hasDirectMention) {
+      sounds.playMessageReceived();
+    }
+  }
+
+  function scrollToReferencedMessage(messageId: string) {
+    const targetEl = messageDomRefs.current[messageId];
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function startReplyingToMessage(msg: MessageWithMeta) {
+    const authorLabel =
+      "author_display_name" in msg && msg.author_display_name
+        ? msg.author_display_name
+        : "author_username" in msg && msg.author_username
+          ? `@${msg.author_username}`
+          : msg.author_id === me?.id
+            ? me?.display_name || me?.username || "Você"
+            : memberNameById.get(msg.author_id ?? msg.sender_id ?? "") || "Usuário";
+
+    const replyHandle =
+      "author_username" in msg && msg.author_username
+        ? `@${String(msg.author_username).replace(/^@/, "")}`
+        : null;
+    setReplyingTo({
+      id: msg.id,
+      author: authorLabel,
+      preview: msg.content.slice(0, 120),
+    });
+    if (replyHandle) {
+      setDraft((prev) => {
+        const trimmedPrev = prev.trimStart();
+        if (trimmedPrev.toLowerCase().startsWith(replyHandle.toLowerCase())) return prev;
+        return trimmedPrev ? `${replyHandle} ${trimmedPrev}` : `${replyHandle} `;
+      });
+    }
+    window.requestAnimationFrame(() => {
+      mainInputRef.current?.focus();
+    });
+  }
 
   function openChannelMenu(e: React.MouseEvent<HTMLElement>, channel: ChannelItem) {
     if (!canManageChannels) return;
@@ -1668,9 +2191,9 @@ export function App() {
       setServers((prev) =>
         prev.map((srv) => (srv.id === server.id ? { ...srv, ...server } : srv))
       );
-      setServerSettingsFeedback("Configurações do servidor guardadas!");
+      setServerSettingsFeedback("Configurações do servidor salvas!");
     } catch (err: unknown) {
-      setServerSettingsFeedback(getErrorMessage(err, "Erro ao guardar servidor."));
+      setServerSettingsFeedback(getErrorMessage(err, "Erro ao salvar servidor."));
     } finally {
       setSavingServerSettings(false);
     }
@@ -1679,7 +2202,7 @@ export function App() {
   async function handleDeleteCurrentServer() {
     if (!token || !activeServer || !isServerOwner) return;
     const confirmed = window.confirm(
-      `Tem a certeza de que pretende eliminar permanentemente o servidor "${activeServer.name}"? Todos os canais e mensagens serão apagados.`
+      `Tem certeza de que deseja excluir permanentemente o servidor "${activeServer.name}"? Todos os canais e mensagens serão apagados.`
     );
     if (!confirmed) return;
 
@@ -1693,7 +2216,7 @@ export function App() {
       setViewMode("dm");
       call.leaveCall();
     } catch (err: unknown) {
-      setServerSettingsFeedback(getErrorMessage(err, "Erro ao eliminar servidor."));
+      setServerSettingsFeedback(getErrorMessage(err, "Erro ao excluir servidor."));
     }
   }
 
@@ -1792,7 +2315,7 @@ export function App() {
     if (!token) return;
     const uname = memberUsernameById.get(targetUserId);
     if (!uname) {
-      setParticipantActionFeedback("Username não encontrado.");
+      setParticipantActionFeedback("Nome de usuário não encontrado.");
       return;
     }
     try {
@@ -1829,7 +2352,7 @@ export function App() {
       });
       setParticipantMenu(null);
     } catch (err: unknown) {
-      setParticipantActionFeedback(getErrorMessage(err, "Erro ao mover utilizador."));
+      setParticipantActionFeedback(getErrorMessage(err, "Erro ao mover usuário."));
     }
   }
 
@@ -1917,11 +2440,6 @@ export function App() {
     );
   }
 
-  function getPeerLabel(peerId: string) {
-    if (peerId === me?.id) return `${me.display_name || me.username} (você)`;
-    return memberNameById.get(peerId) || `Utilizador ${peerId.slice(0, 6)}`;
-  }
-
   function stopCameraPreview() {
     setCameraPreviewStream((prev) => {
       prev?.getTracks().forEach((t) => t.stop());
@@ -1947,7 +2465,7 @@ export function App() {
       await mediaDevices.refreshDevices();
     } catch (err) {
       setCameraPreviewError(
-        err instanceof Error ? err.message : "Não foi possível abrir a câmara."
+        err instanceof Error ? err.message : "Não foi possível abrir a câmera."
       );
     }
   }
@@ -1962,20 +2480,6 @@ export function App() {
   function closeSettingsModal() {
     stopCameraPreview();
     setIsSettingsOpen(false);
-  }
-
-  function removeUserFromVoiceState(userId: string, channelId?: string) {
-    setVoiceParticipantsByChannel((prev) => {
-      const next: Record<string, string[]> = {};
-      for (const [chId, ids] of Object.entries(prev)) {
-        if (!channelId || chId === channelId) {
-          next[chId] = ids.filter((id) => id !== userId);
-        } else {
-          next[chId] = ids;
-        }
-      }
-      return next;
-    });
   }
 
   function openAvatarModal() {
@@ -2005,7 +2509,7 @@ export function App() {
       setIsAvatarModalOpen(false);
       setAvatarFeedback("");
     } catch (err: unknown) {
-      setAvatarFeedback(getErrorMessage(err, "Erro ao guardar avatar no servidor."));
+      setAvatarFeedback(getErrorMessage(err, "Erro ao salvar avatar no servidor."));
     } finally {
       setSavingAvatar(false);
     }
@@ -2166,7 +2670,13 @@ export function App() {
       applyDeletedDmMessage(messageId);
       setPendingDelete(null);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, "Erro ao eliminar mensagem da DM para todos."));
+      const errMsg = getErrorMessage(err, "Erro ao excluir mensagem da DM para todos.");
+      if (errMsg.includes("404") || errMsg.toLowerCase().includes("not found")) {
+        applyDeletedDmMessage(messageId);
+        setPendingDelete(null);
+        return;
+      }
+      alert(errMsg);
     } finally {
       setMessageActionLoadingId(null);
     }
@@ -2202,7 +2712,13 @@ export function App() {
       applyDeletedChannelMessage(messageId);
       setPendingDelete(null);
     } catch (err: unknown) {
-      alert(getErrorMessage(err, "Erro ao eliminar mensagem do canal para todos."));
+      const errMsg = getErrorMessage(err, "Erro ao excluir mensagem do canal para todos.");
+      if (errMsg.includes("404") || errMsg.toLowerCase().includes("not found")) {
+        applyDeletedChannelMessage(messageId);
+        setPendingDelete(null);
+        return;
+      }
+      alert(errMsg);
     } finally {
       setMessageActionLoadingId(null);
     }
@@ -2259,6 +2775,116 @@ export function App() {
 
   useEffect(() => {
     if (!token) {
+      setIsUserAway(false);
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      if (webAwayOfflineTimerRef.current) {
+        window.clearTimeout(webAwayOfflineTimerRef.current);
+        webAwayOfflineTimerRef.current = null;
+      }
+      return;
+    }
+
+    function clearWebOfflineTimer() {
+      if (webAwayOfflineTimerRef.current) {
+        window.clearTimeout(webAwayOfflineTimerRef.current);
+        webAwayOfflineTimerRef.current = null;
+      }
+    }
+
+    function scheduleIdleTimer() {
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+
+      if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
+        setIsUserAway(false);
+        return;
+      }
+
+      idleTimerRef.current = window.setTimeout(() => {
+        if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
+          setIsUserAway(false);
+          return;
+        }
+        setIsUserAway(true);
+      }, IDLE_TIMEOUT_MS);
+    }
+
+    function handleUserActivity() {
+      clearWebOfflineTimer();
+      setIsUserAway(false);
+      scheduleIdleTimer();
+    }
+
+    function handleVisibilityOrPageHide() {
+      if (isDesktopAppRef.current) {
+        return;
+      }
+
+      const hidden = document.visibilityState === "hidden";
+      if (hidden) {
+        setIsUserAway(true);
+        clearWebOfflineTimer();
+        webAwayOfflineTimerRef.current = window.setTimeout(() => {
+          chatSocket.sendPresence("offline");
+          setIsUserAway(false);
+        }, WEB_AWAY_AWAY_OFFLINE_MS);
+      } else {
+        handleUserActivity();
+      }
+    }
+
+    scheduleIdleTimer();
+
+    const events: Array<keyof WindowEventMap> = [
+      "mousemove",
+      "keydown",
+      "pointerdown",
+      "scroll",
+      "focus",
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, handleUserActivity, { passive: true });
+    }
+    document.addEventListener("visibilitychange", handleVisibilityOrPageHide);
+    window.addEventListener("pagehide", handleVisibilityOrPageHide);
+
+    return () => {
+      if (idleTimerRef.current) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      clearWebOfflineTimer();
+      for (const ev of events) {
+        window.removeEventListener(ev, handleUserActivity);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityOrPageHide);
+      window.removeEventListener("pagehide", handleVisibilityOrPageHide);
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (isDesktopApp && isInVoiceChannel) {
+      setIsUserAway(false);
+    }
+  }, [isDesktopApp, isInVoiceChannel]);
+
+  useEffect(() => {
+    const unsubscribe = window.calvosDesktop?.onBeforeQuit?.(() => {
+      chatSocket.sendPresence("offline");
+      setIsUserAway(false);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
       if (me?.id) {
         removeUserFromVoiceState(me.id);
       }
@@ -2284,6 +2910,9 @@ export function App() {
         if (cancelled) return;
         setMe(res.user);
         const loadedServers = await refreshAll(token);
+        if (!cancelled) {
+          setInitialDataLoaded(true);
+        }
 
         const savedVoiceId = persistedVoiceChannelIdRef.current;
         if (!cancelled && savedVoiceId) {
@@ -2310,6 +2939,9 @@ export function App() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        setSplashMinElapsed(false);
+        setInitialDataLoaded(false);
+        setShowSplash(false);
         setAuthError(getErrorMessage(err, "Falha ao validar sessão em /auth/me."));
       });
 
@@ -2319,6 +2951,7 @@ export function App() {
 
         if (ev.type === "ready") {
           setWsConnected(true);
+          chatSocket.sendPresence("online");
           const savedVoiceId = persistedVoiceChannelIdRef.current;
           if (savedVoiceId && call.session?.scope !== "voice") {
             const belongsToServer = serversRef.current.some((srv) =>
@@ -2532,8 +3165,27 @@ export function App() {
           const dmMsg = ev.data;
           if (!dmMsg?.id) return;
           const dmSenderId = dmMsg.author_id ?? dmMsg.sender_id;
+          let parsedReply = extractReplyMeta(dmMsg);
+          if (!parsedReply && dmSenderId && dmSenderId === me?.id) {
+            const idx = pendingOutboundRepliesRef.current.findIndex(
+              (p) =>
+                p.scope === "dm" &&
+                p.targetId === dmMsg.dm_channel_id &&
+                p.content === dmMsg.content
+            );
+            if (idx !== -1) {
+              parsedReply = pendingOutboundRepliesRef.current[idx].reply;
+              pendingOutboundRepliesRef.current.splice(idx, 1);
+            }
+          }
+          if (parsedReply) {
+            setReplyMetaByMessageId((prev) => ({ ...prev, [dmMsg.id]: parsedReply! }));
+          }
           if (dmSenderId && dmSenderId !== me?.id) {
             sounds.playMessageReceived();
+            if (typeof dmMsg.content === "string") {
+              checkMentionNotification(dmMsg.content, dmSenderId);
+            }
           }
           if (dmMsg.dm_channel_id === activeDmIdRef.current) {
             setDmMessages((prev) =>
@@ -2557,11 +3209,50 @@ export function App() {
             applyDeletedDmMessage(msgId);
           }
         } else if (ev.type === "channel:new") {
-          const chMsg = ev.data?.message;
+          const chMsg = ev.data?.message ?? ev.data;
           if (!chMsg?.id) return;
-          const chSenderId = chMsg.author_id ?? chMsg.sender_id;
+          const chTargetId = chMsg.channel_id ?? chMsg.channelId ?? ev.data?.channel_id ?? ev.data?.channelId;
+          const chSenderId =
+            chMsg.author_id ??
+            chMsg.sender_id ??
+            chMsg.authorId ??
+            chMsg.senderId ??
+            chMsg.author?.id ??
+            chMsg.sender?.id;
+          const currentMeId = meRef.current?.id ?? me?.id;
+          let parsedReply = extractReplyMeta(chMsg) || extractReplyMeta(ev.data);
+          if (!parsedReply) {
+            let idx = pendingOutboundRepliesRef.current.findIndex(
+              (p) =>
+                p.scope === "channel" &&
+                (!chTargetId || p.targetId === chTargetId) &&
+                p.content === chMsg.content
+            );
+            if (idx === -1) {
+              idx = pendingOutboundRepliesRef.current.findIndex(
+                (p) => p.scope === "channel" && (!chTargetId || p.targetId === chTargetId)
+              );
+            }
+            if (idx !== -1) {
+              parsedReply = pendingOutboundRepliesRef.current[idx].reply;
+              pendingOutboundRepliesRef.current.splice(idx, 1);
+            } else if (
+              chTargetId &&
+              lastReplyByTargetRef.current[`channel:${chTargetId}`] &&
+              (!chSenderId || chSenderId === currentMeId)
+            ) {
+              parsedReply = lastReplyByTargetRef.current[`channel:${chTargetId}`];
+              delete lastReplyByTargetRef.current[`channel:${chTargetId}`];
+            }
+          }
+          if (parsedReply) {
+            setReplyMetaByMessageId((prev) => ({ ...prev, [chMsg.id]: parsedReply! }));
+          }
           if (chSenderId && chSenderId !== me?.id) {
             sounds.playMessageReceived();
+            if (typeof chMsg.content === "string") {
+              checkMentionNotification(chMsg.content, chSenderId);
+            }
           }
           if (chMsg.channel_id === activeChannelIdRef.current) {
             setChannelMessages((prev) =>
@@ -2639,13 +3330,34 @@ export function App() {
   useEffect(() => {
     cancelEditMessage();
     setPendingDelete(null);
-    if (!token || !activeDmId || viewMode !== "dm") {
+    setReplyingTo(null);
+    setMentionQuery(null);
+    setMentionStartIndex(null);
+    if (!activeDmId) {
       setDmMessages([]);
+      return;
+    }
+    const cached = loadMessageCache().dms[activeDmId] || [];
+    if (cached.length > 0) {
+      setDmMessages((prev) => mergeMessagesById(prev, cached));
+    }
+    if (!token || viewMode !== "dm") {
       return;
     }
     api
       .getDmMessages(activeDmId, token)
-      .then((res) => setDmMessages(Array.isArray(res?.messages) ? res.messages : []))
+      .then((res) => {
+        const list = Array.isArray(res?.messages) ? res.messages : [];
+        setDmMessages((prev) => (list.length > 0 ? mergeMessagesById(prev, list) : prev.length > 0 ? prev : list));
+        setReplyMetaByMessageId((prev) => {
+          const next = { ...prev };
+          for (const item of list) {
+            const parsed = extractReplyMeta(item);
+            if (parsed && item?.id) next[item.id] = parsed;
+          }
+          return next;
+        });
+      })
       .catch((err: unknown) => console.error(err));
   }, [token, activeDmId, viewMode]);
 
@@ -2668,15 +3380,49 @@ export function App() {
   }, [token, activeServerId, viewMode]);
 
   useEffect(() => {
+    if (viewMode !== "server" || !activeServer) return;
+    const channels = Array.isArray(activeServer.channels) ? activeServer.channels : [];
+    const currentStillExists = channels.some((c) => c.id === activeChannelId);
+    if (!currentStillExists && channels.length > 0) {
+      const defaultText = channels.find((c) => c.type !== "voice") || channels[0];
+      if (defaultText?.id) {
+        setActiveChannelId(defaultText.id);
+      }
+    }
+  }, [activeChannelId, activeServer, viewMode]);
+
+  useEffect(() => {
     cancelEditMessage();
     setPendingDelete(null);
-    if (!token || !activeChannelId || viewMode !== "server" || isActiveChannelVoice) {
-      setChannelMessages([]);
+    setReplyingTo(null);
+    setMentionQuery(null);
+    setMentionStartIndex(null);
+    if (!activeChannelId) {
+      return;
+    }
+    const cached = loadMessageCache().channels[activeChannelId] || [];
+    if (cached.length > 0) {
+      setChannelMessages((prev) => mergeMessagesById(prev, cached));
+    }
+    if (!token || viewMode !== "server" || isActiveChannelVoice) {
       return;
     }
     api
       .getChannelMessages(activeChannelId, token)
-      .then((res) => setChannelMessages(Array.isArray(res?.messages) ? res.messages : []))
+      .then((res) => {
+        const list = Array.isArray(res?.messages) ? res.messages : [];
+        setChannelMessages((prev) =>
+          list.length > 0 ? mergeMessagesById(prev, list) : prev.length > 0 ? prev : list
+        );
+        setReplyMetaByMessageId((prev) => {
+          const next = { ...prev };
+          for (const item of list) {
+            const parsed = extractReplyMeta(item);
+            if (parsed && item?.id) next[item.id] = parsed;
+          }
+          return next;
+        });
+      })
       .catch((err: unknown) => {
         const msg = getErrorMessage(err, "");
         if (!msg.includes("404") && !msg.toLowerCase().includes("not found")) {
@@ -2721,6 +3467,20 @@ export function App() {
     voiceChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [voiceChatMessages, voiceChatOpen]);
 
+  useEffect(() => {
+    if (!showSplash) return;
+    const timer = window.setTimeout(() => {
+      setSplashMinElapsed(true);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [showSplash]);
+
+  useEffect(() => {
+    if (showSplash && splashMinElapsed && initialDataLoaded) {
+      setShowSplash(false);
+    }
+  }, [showSplash, splashMinElapsed, initialDataLoaded]);
+
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
     setAuthError("");
@@ -2732,6 +3492,11 @@ export function App() {
           : await api.register({ email, username, displayName, password });
 
       localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+      if (authMode === "login") {
+        setSplashMinElapsed(false);
+        setInitialDataLoaded(false);
+        setShowSplash(true);
+      }
       setToken(res.token);
       setMe(res.user);
       setPassword("");
@@ -2743,6 +3508,8 @@ export function App() {
   }
 
   function handleLogout() {
+    chatSocket.sendPresence("offline");
+    setIsUserAway(false);
     if (me?.id) {
       removeUserFromVoiceState(me.id);
     }
@@ -2762,6 +3529,9 @@ export function App() {
     setActiveServerId(null);
     setActiveChannelId(null);
     setPendingDelete(null);
+    setReplyingTo(null);
+    setMentionQuery(null);
+    setMentionStartIndex(null);
     setIsCreatingServer(false);
     setIsCreatingChannel(false);
     setIsAddingMember(false);
@@ -2771,16 +3541,6 @@ export function App() {
     setIsServerSettingsOpen(false);
     setBanModal(null);
     setVoiceChatOpen(false);
-  }
-
-  function handleLeaveActiveCall() {
-    if (call.session?.scope === "voice" && me?.id) {
-      removeUserFromVoiceState(me.id, call.session.targetId);
-      setPersistedVoiceChannelId(null);
-    }
-    setIsScreenShareMenuOpen(false);
-    setSpotlightTileKey(null);
-    call.leaveCall();
   }
 
   async function handleSendFriendRequestToUser(targetUser: UserProfile) {
@@ -2843,11 +3603,33 @@ export function App() {
 
   async function handleOpenDmWithUser(targetUserId: string) {
     if (!token || !targetUserId) return;
+    const friendObj = friends.find((f) => f?.id === targetUserId);
+    const optimisticDmId = `dm_${[me?.id, targetUserId].filter(Boolean).sort().join("_")}`;
+    if (friendObj && !dms.some((d) => d.participants?.some((p) => p.id === targetUserId))) {
+      setDms((prev) => [
+        {
+          dm_channel_id: optimisticDmId,
+          participants: [
+            {
+              id: friendObj.id,
+              username: friendObj.username,
+              displayName: friendObj.display_name,
+              display_name: friendObj.display_name,
+              avatar_url: friendObj.avatar_url,
+            },
+          ],
+        } as DmChannelSummary,
+        ...prev,
+      ]);
+      setViewMode("dm");
+      setActiveDmId(optimisticDmId);
+    }
     try {
       const res = await api.openOrCreateDm(targetUserId, token);
       const dmChannelId =
         (res as { dmChannelId?: string; dm_channel_id?: string })?.dmChannelId ||
-        (res as { dmChannelId?: string; dm_channel_id?: string })?.dm_channel_id;
+        (res as { dmChannelId?: string; dm_channel_id?: string })?.dm_channel_id ||
+        optimisticDmId;
       await refreshAll(token);
       setIsAddFriendModalOpen(false);
       setFriendSearchInput("");
@@ -2964,14 +3746,76 @@ export function App() {
       setTempBanDialogServerId(activeServerId);
       return;
     }
-    if (!draft.trim()) return;
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+
+    const mentionEveryone = /(?:^|\s)@todos(?=$|\s|[.,!?;:])/i.test(trimmed);
+    const mentionedHandles = Array.from(
+      new Set(
+        Array.from(trimmed.matchAll(/(?:^|\s)@([a-zA-Z0-9_.-]+)/g))
+          .map((m) => m[1].toLowerCase())
+          .filter((h) => h && h !== "todos")
+      )
+    );
+    const currentReply = replyingTo;
+
     try {
       if (viewMode === "dm" && activeDmId) {
-        chatSocket.sendDmMessage(activeDmId, draft.trim());
+        if (currentReply) {
+          lastReplyByTargetRef.current[`dm:${activeDmId}`] = currentReply;
+          pendingOutboundRepliesRef.current.push({
+            scope: "dm",
+            targetId: activeDmId,
+            content: trimmed,
+            reply: currentReply,
+          });
+        }
+        chatSocket.sendRaw({
+          type: "dm:send",
+          dmChannelId: activeDmId,
+          content: trimmed,
+          mentions: mentionedHandles,
+          mentionEveryone,
+          ...(currentReply
+            ? {
+                replyToId: currentReply.id,
+                replyToAuthor: currentReply.author,
+                replyToPreview: currentReply.preview,
+              }
+            : {}),
+        });
         setDraft("");
+        setMentionQuery(null);
+        setMentionStartIndex(null);
+        setReplyingTo(null);
       } else if (viewMode === "server" && activeChannelId && !isActiveChannelVoice) {
-        chatSocket.sendChannelMessage(activeChannelId, draft.trim());
+        if (currentReply) {
+          lastReplyByTargetRef.current[`channel:${activeChannelId}`] = currentReply;
+          pendingOutboundRepliesRef.current.push({
+            scope: "channel",
+            targetId: activeChannelId,
+            content: trimmed,
+            reply: currentReply,
+          });
+        }
+        chatSocket.sendRaw({
+          type: "channel:send",
+          channelId: activeChannelId,
+          content: trimmed,
+          mentions: mentionedHandles,
+          mentionEveryone,
+          ...(currentReply
+            ? {
+                replyToId: currentReply.id,
+                replyToAuthor: currentReply.author,
+                replyToPreview: currentReply.preview,
+              }
+            : {}),
+        });
         setDraft("");
+        setMentionQuery(null);
+        setMentionStartIndex(null);
+        setReplyingTo(null);
       }
     } catch (err: unknown) {
       alert(getErrorMessage(err, "Erro ao enviar mensagem."));
@@ -3050,7 +3894,7 @@ export function App() {
                 fontWeight: 600,
               }}
             >
-              Login
+              Entrar
             </button>
             <button
               type="button"
@@ -3066,7 +3910,7 @@ export function App() {
                 fontWeight: 600,
               }}
             >
-              Registar
+              Cadastrar
             </button>
           </div>
 
@@ -3093,7 +3937,7 @@ export function App() {
           {authMode === "register" && (
             <>
               <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
-                Username
+                Nome de usuário
               </label>
               <input
                 type="text"
@@ -3135,7 +3979,7 @@ export function App() {
           )}
 
           <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
-            Palavra-passe
+            Senha
           </label>
           <input
             type="password"
@@ -3172,7 +4016,7 @@ export function App() {
               cursor: "pointer",
             }}
           >
-            {authLoading ? "A aguardar..." : authMode === "login" ? "Entrar" : "Criar conta"}
+            {authLoading ? "Aguarde..." : authMode === "login" ? "Entrar" : "Criar conta"}
           </button>
         </form>
       </div>
@@ -3203,6 +4047,11 @@ export function App() {
   const menuTargetVolume = menuTargetUserId ? peerVolumes[menuTargetUserId] ?? 100 : 100;
   const movableVoiceChannels = voiceChannels.filter((ch) => ch.id !== menuTargetChannelId);
   const dialogTempBan = tempBanDialogServerId ? tempBansByServer[tempBanDialogServerId] : null;
+  const presenceLabel = !wsConnected
+    ? "conectando..."
+    : isUserAway
+      ? "ausente"
+      : "online";
 
   return (
     <div
@@ -3411,13 +4260,13 @@ export function App() {
               <div
                 style={{
                   fontSize: 11,
-                  color: THEME.textMuted,
+                  color: isUserAway && wsConnected ? "#f59e0b" : THEME.textMuted,
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                 }}
               >
-                @{me?.username} · WS {wsConnected ? "online" : "a ligar..."}
+                @{me?.username} · WS {presenceLabel}
               </div>
             </div>
 
@@ -3426,8 +4275,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openServerSettingsModal("general")}
-                  title="Definições do servidor"
-                  aria-label="Definições do servidor"
+                  title="Configurações do servidor"
+                  aria-label="Configurações do servidor"
                   style={{
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -3490,8 +4339,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => openSettingsModal("media")}
-                  title="Definições de áudio, vídeo e perfil"
-                  aria-label="Definições de áudio, vídeo e perfil"
+                  title="Configurações de áudio, vídeo e perfil"
+                  aria-label="Configurações de áudio, vídeo e perfil"
                   style={{
                     flexShrink: 0,
                     padding: "7px 9px",
@@ -3508,7 +4357,7 @@ export function App() {
                   }}
                 >
                   <SettingsGearIcon size={13} />
-                  {!isNarrow && <span>Def.</span>}
+                  {!isNarrow && <span>Config.</span>}
                 </button>
               </div>
 
@@ -3729,7 +4578,7 @@ export function App() {
             >
               <div style={{ fontWeight: 700, color: "#f87171" }}>Banimento temporário ativo</div>
               <div style={{ color: THEME.textMuted, lineHeight: 1.45 }}>
-                Não pode interagir com nenhum canal deste servidor até o fim do banimento.
+                Você não pode interagir com nenhum canal deste servidor até o fim do banimento.
               </div>
               <div>
                 <span style={{ color: THEME.textMuted }}>Tempo restante: </span>
@@ -4302,7 +5151,7 @@ export function App() {
                         textAlign: "left",
                       }}
                     >
-                      + Adicionar utilizador
+                      + Adicionar usuário
                     </button>
                   ) : (
                     <form
@@ -4320,7 +5169,7 @@ export function App() {
                       <input
                         value={addMemberUsername}
                         onChange={(e) => setAddMemberUsername(e.target.value)}
-                        placeholder="@username do utilizador"
+                        placeholder="@username do usuário"
                         autoFocus
                         onKeyDown={(e) => {
                           if (e.key === "Escape") {
@@ -4436,7 +5285,7 @@ export function App() {
           >
             <AvatarBadge
               src={getAvatarForUser(me?.id, me?.avatar_url)}
-              label={me?.display_name || me?.username || "Utilizador"}
+              label={me?.display_name || me?.username || "Usuário"}
               size={30}
               speaking={Boolean(me?.id && speakingUserIds.has(me.id))}
             />
@@ -4450,12 +5299,17 @@ export function App() {
                   whiteSpace: "nowrap",
                 }}
               >
-                {me?.display_name || me?.displayName || me?.username || "Utilizador"}
+                {me?.display_name || me?.displayName || me?.username || "Usuário"}
               </div>
               <div
                 style={{
                   fontSize: 10,
-                  color: call.audioMuted || call.micMuted ? "#f87171" : THEME.textMuted,
+                  color:
+                    call.audioMuted || call.micMuted
+                      ? "#f87171"
+                      : isUserAway
+                        ? "#f59e0b"
+                        : THEME.textMuted,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -4465,13 +5319,15 @@ export function App() {
                   ? "Áudio e mic silenciados"
                   : call.micMuted
                     ? "Mic silenciado"
-                    : call.cameraEnabled && call.screenSharing
-                      ? `Câmara + Ecrã (${screenShareRes} · ${screenShareFps}fps)`
-                      : call.cameraEnabled
-                        ? "Câmara ativa"
-                        : call.screenSharing
-                          ? `A transmitir (${screenShareRes} · ${screenShareFps}fps)`
-                          : "Áudio ativo"}
+                    : isUserAway
+                      ? "Ausente"
+                      : call.cameraEnabled && call.screenSharing
+                        ? `Câmera + Tela (${screenShareRes} · ${screenShareFps}fps)`
+                        : call.cameraEnabled
+                          ? "Câmera ativa"
+                          : call.screenSharing
+                            ? `Transmitindo (${screenShareRes} · ${screenShareFps}fps)`
+                            : "Áudio ativo"}
               </div>
             </div>
           </button>
@@ -4528,8 +5384,8 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void call.toggleCamera()}
-                  title={call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
-                  aria-label={call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
+                  title={call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
+                  aria-label={call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
                   style={{
                     width: 30,
                     height: 30,
@@ -4553,13 +5409,13 @@ export function App() {
                   onClick={() => setIsScreenShareMenuOpen((prev) => !prev)}
                   title={
                     call.screenSharing
-                      ? "Configurar ou encerrar partilha de ecrã"
-                      : "Partilhar ecrã"
+                      ? "Configurar ou encerrar compartilhamento de tela"
+                      : "Compartilhar Tela"
                   }
                   aria-label={
                     call.screenSharing
-                      ? "Configurar ou encerrar partilha de ecrã"
-                      : "Partilhar ecrã"
+                      ? "Configurar ou encerrar compartilhamento de tela"
+                      : "Compartilhar Tela"
                   }
                   style={{
                     width: 30,
@@ -4609,8 +5465,8 @@ export function App() {
             <button
               type="button"
               onClick={() => openSettingsModal("media")}
-              title="Definições"
-              aria-label="Definições"
+              title="Configurações"
+              aria-label="Configurações"
               style={{
                 width: 30,
                 height: 30,
@@ -4666,8 +5522,8 @@ export function App() {
               Banimento temporário
             </h2>
             <p style={{ margin: 0, fontSize: 13, color: THEME.text, lineHeight: 1.5 }}>
-              Está banido temporariamente deste servidor e não pode interagir com nenhum canal até
-              ao fim do prazo.
+              Você está banido temporariamente deste servidor e não pode interagir com nenhum canal
+              até o fim do prazo.
             </p>
 
             <div
@@ -4709,7 +5565,7 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Compreendido
+                Entendi
               </button>
             </div>
           </div>
@@ -4775,7 +5631,7 @@ export function App() {
               textAlign: "left",
             }}
           >
-            Eliminar canal
+            Excluir canal
           </button>
         </div>
       )}
@@ -4902,7 +5758,7 @@ export function App() {
         </div>
       )}
 
-      {/* Menu de Contexto de Partilha de Ecrã */}
+      {/* Menu de Contexto de Compartilhamento de Tela */}
       {isScreenShareMenuOpen && (
         <div
           role="menu"
@@ -4923,7 +5779,7 @@ export function App() {
           }}
         >
           <div style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}>
-            {call.screenSharing ? "Ajustar transmissão de ecrã" : "Qualidade da partilha"}
+            {call.screenSharing ? "Ajustar transmissão de tela" : "Qualidade da transmissão"}
           </div>
 
           <div>
@@ -4956,7 +5812,7 @@ export function App() {
 
           <div>
             <div style={{ fontSize: 11, color: THEME.textMuted, marginBottom: 6 }}>
-              Taxa de fotogramas (FPS)
+              Taxa de quadros (FPS)
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
               {([15, 30, 60] as const).map((fpsOption) => {
@@ -5000,7 +5856,7 @@ export function App() {
                 cursor: "pointer",
               }}
             >
-              Encerrar partilha
+              Encerrar compartilhamento
             </button>
           )}
 
@@ -5034,7 +5890,7 @@ export function App() {
                 cursor: "pointer",
               }}
             >
-              {call.screenSharing ? "Aplicar" : "Partilhar"}
+              {call.screenSharing ? "Aplicar" : "Compartilhar"}
             </button>
           </div>
         </div>
@@ -5284,7 +6140,7 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Grelha normal
+                Grade normal
               </button>
             )}
 
@@ -5412,9 +6268,9 @@ export function App() {
               <strong>
                 {call.incomingCall.fromDisplayName ||
                   call.incomingCall.fromUsername ||
-                  "Utilizador"}
+                  "Usuário"}
               </strong>{" "}
-              está a chamar em{" "}
+              está chamando em{" "}
               <span style={{ color: THEME.accentInfo }}>
                 {call.incomingCall.withVideo ? "chamada de vídeo" : "chamada de voz"}
               </span>
@@ -5480,7 +6336,7 @@ export function App() {
             >
               <div style={{ fontSize: 12, fontWeight: 600, color: THEME.accentInfo }}>
                 {call.session.scope === "voice"
-                  ? `Ligado ao canal de voz${activeVoiceChannel ? ` · ${activeVoiceChannel.name}` : ""}`
+                  ? `Conectado ao canal de voz${activeVoiceChannel ? ` · ${activeVoiceChannel.name}` : ""}`
                   : "Em chamada direta"}
               </div>
 
@@ -5515,7 +6371,7 @@ export function App() {
                     cursor: "pointer",
                   }}
                 >
-                  {call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}
+                  {call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}
                 </button>
                 <button
                   type="button"
@@ -5531,7 +6387,7 @@ export function App() {
                     cursor: "pointer",
                   }}
                 >
-                  {call.screenSharing ? "Ajustar ecrã" : "Partilhar ecrã"}
+                  {call.screenSharing ? "Ajustar tela" : "Compartilhar Tela"}
                 </button>
                 <button
                   type="button"
@@ -5575,7 +6431,7 @@ export function App() {
                   isLocal
                   isVideo
                   speaking={Boolean(me?.id && speakingUserIds.has(me.id))}
-                  badgeText={call.screenSharing ? "ECRÃ" : "CÂMARA"}
+                  badgeText={call.screenSharing ? "TELA" : "CÂMERA"}
                 />
               )}
 
@@ -5628,10 +6484,14 @@ export function App() {
                 const isEditing = editingMessageId === msg.id;
                 const isBusy = messageActionLoadingId === msg.id;
                 const editedStamp = getEditedTimestamp(msg);
+                const replyInfo = extractReplyMeta(msg) || replyMetaByMessageId[msg.id] || null;
 
                 return (
                   <div
                     key={msg.id}
+                    ref={(el) => {
+                      messageDomRefs.current[msg.id] = el;
+                    }}
                     style={{
                       background: isMine ? THEME.mineBubble : THEME.surfaceBg,
                       border: isMine
@@ -5643,6 +6503,46 @@ export function App() {
                       alignSelf: isMine ? "flex-end" : "flex-start",
                     }}
                   >
+                    {replyInfo && (
+                      <button
+                        type="button"
+                        onClick={() => scrollToReferencedMessage(replyInfo.id)}
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "flex-start",
+                          gap: 2,
+                          width: "100%",
+                          textAlign: "left",
+                          background: "rgba(9, 12, 15, 0.45)",
+                          borderLeft: `3px solid ${THEME.accentInfo}`,
+                          borderTop: "none",
+                          borderRight: "none",
+                          borderBottom: "none",
+                          borderRadius: 5,
+                          padding: "5px 8px",
+                          marginBottom: 6,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span style={{ fontSize: 10, fontWeight: 700, color: THEME.accentInfo }}>
+                          Respondendo a {replyInfo.author}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: THEME.textMuted,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                            maxWidth: "100%",
+                          }}
+                        >
+                          {replyInfo.preview}
+                        </span>
+                      </button>
+                    )}
+
                     {isEditing ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 180 }}>
                         <input
@@ -5682,7 +6582,7 @@ export function App() {
                               cursor: "pointer",
                             }}
                           >
-                            Guardar
+                            Salvar
                           </button>
                           <button
                             type="button"
@@ -5703,7 +6603,9 @@ export function App() {
                         </div>
                       </div>
                     ) : (
-                      <div style={{ fontSize: 14, wordBreak: "break-word" }}>{msg.content}</div>
+                      <div style={{ fontSize: 14, wordBreak: "break-word" }}>
+                        {renderFormattedMessageContent(msg.content, me?.username)}
+                      </div>
                     )}
 
                     <div
@@ -5722,6 +6624,26 @@ export function App() {
 
                       {!isEditing && (
                         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => startReplyingToMessage(msg)}
+                            title="Responder mensagem"
+                            aria-label="Responder mensagem"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              background: "rgba(9, 12, 15, 0.55)",
+                              border: "none",
+                              borderRadius: 4,
+                              color: THEME.accentInfo,
+                              padding: 4,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <ReplyArrowIcon size={13} />
+                          </button>
                           {isMine && (
                             <button
                               type="button"
@@ -5748,8 +6670,8 @@ export function App() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => openDeleteDialog("dm", msg, isMine)}
-                            title="Eliminar mensagem"
-                            aria-label="Eliminar mensagem"
+                            title="Excluir mensagem"
+                            aria-label="Excluir mensagem"
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
@@ -5788,7 +6710,8 @@ export function App() {
                 Acesso aos canais bloqueado (Banimento temporário)
               </div>
               <div style={{ fontSize: 13, color: THEME.textMuted, lineHeight: 1.5 }}>
-                Está banido temporariamente deste servidor e não pode interagir com nenhum canal.
+                Você está banido temporariamente deste servidor e não pode interagir com nenhum
+                canal.
               </div>
               <div style={{ fontSize: 13 }}>
                 <span style={{ color: THEME.textMuted }}>Tempo restante: </span>
@@ -5964,14 +6887,14 @@ export function App() {
                     }}
                   >
                     <CameraIcon disabled={call.cameraEnabled} size={13} />
-                    <span>{call.cameraEnabled ? "Desativar câmara" : "Ativar câmara"}</span>
+                    <span>{call.cameraEnabled ? "Desativar câmera" : "Ativar câmera"}</span>
                   </button>
                 )}
               </div>
             </div>
           ) : !activeChannelId ? (
             <div style={{ color: THEME.textMuted }}>
-              Crie ou entre num servidor e selecione um canal.
+              Crie ou entre em um servidor e selecione um canal.
             </div>
           ) : visibleChannelMessages.length === 0 ? (
             <div style={{ color: THEME.textMuted }}>
@@ -5985,10 +6908,14 @@ export function App() {
               const isEditing = editingMessageId === msg.id;
               const isBusy = messageActionLoadingId === msg.id;
               const editedStamp = getEditedTimestamp(msg);
+              const replyInfo = extractReplyMeta(msg) || replyMetaByMessageId[msg.id] || null;
 
               return (
                 <div
                   key={msg.id}
+                  ref={(el) => {
+                    messageDomRefs.current[msg.id] = el;
+                  }}
                   style={{
                     background: isMine ? THEME.mineBubble : THEME.surfaceBg,
                     border: isMine
@@ -6000,6 +6927,46 @@ export function App() {
                     alignSelf: isMine ? "flex-end" : "flex-start",
                   }}
                 >
+                  {replyInfo && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToReferencedMessage(replyInfo.id)}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: 2,
+                        width: "100%",
+                        textAlign: "left",
+                        background: "rgba(9, 12, 15, 0.45)",
+                        borderLeft: `3px solid ${THEME.accentInfo}`,
+                        borderTop: "none",
+                        borderRight: "none",
+                        borderBottom: "none",
+                        borderRadius: 5,
+                        padding: "5px 8px",
+                        marginBottom: 6,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span style={{ fontSize: 10, fontWeight: 700, color: THEME.accentInfo }}>
+                        Respondendo a {replyInfo.author}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: THEME.textMuted,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          maxWidth: "100%",
+                        }}
+                      >
+                        {replyInfo.preview}
+                      </span>
+                    </button>
+                  )}
+
                   <div
                     style={{
                       display: "flex",
@@ -6013,7 +6980,7 @@ export function App() {
                   >
                     <AvatarBadge
                       src={getAvatarForUser(ownerId)}
-                      label={msg.author_display_name || msg.author_username || "Utilizador"}
+                      label={msg.author_display_name || msg.author_username || "Usuário"}
                       size={18}
                     />
                     <span>
@@ -6060,7 +7027,7 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          Guardar
+                          Salvar
                         </button>
                         <button
                           type="button"
@@ -6081,7 +7048,9 @@ export function App() {
                       </div>
                     </div>
                   ) : (
-                    <div style={{ fontSize: 14, wordBreak: "break-word" }}>{msg.content}</div>
+                    <div style={{ fontSize: 14, wordBreak: "break-word" }}>
+                      {renderFormattedMessageContent(msg.content, me?.username)}
+                    </div>
                   )}
 
                   <div
@@ -6100,6 +7069,26 @@ export function App() {
 
                     {!isEditing && (
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => startReplyingToMessage(msg)}
+                          title="Responder mensagem"
+                          aria-label="Responder mensagem"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            background: "rgba(9, 12, 15, 0.55)",
+                            border: "none",
+                            borderRadius: 4,
+                            color: THEME.accentInfo,
+                            padding: 4,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <ReplyArrowIcon size={13} />
+                        </button>
                         {isMine && (
                           <button
                             type="button"
@@ -6126,8 +7115,8 @@ export function App() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => openDeleteDialog("channel", msg, isMine)}
-                          title="Eliminar mensagem"
-                          aria-label="Eliminar mensagem"
+                          title="Excluir mensagem"
+                          aria-label="Excluir mensagem"
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
@@ -6153,58 +7142,219 @@ export function App() {
         </div>
 
         {showMainComposer && (
-          <form
-            onSubmit={handleSendMessage}
+          <div
             style={{
-              padding: isNarrow ? 10 : 12,
+              position: "relative",
               borderTop: `1px solid ${THEME.border}`,
-              display: "flex",
-              gap: 8,
+              background: THEME.mainBg,
               flexShrink: 0,
-              minWidth: 0,
             }}
           >
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              disabled={!canSend}
-              placeholder={
-                isTemporarilyBanned
-                  ? "Interação bloqueada durante o banimento temporário"
-                  : canSend
-                    ? viewMode === "dm"
-                      ? "Enviar mensagem direta..."
-                      : `Enviar mensagem em #${activeChannel?.name || "canal"}...`
-                    : "Selecione uma conversa ou canal primeiro"
-              }
+            {mentionQuery !== null && mentionCandidates.length > 0 && (
+              <div
+                role="listbox"
+                style={{
+                  position: "absolute",
+                  bottom: "100%",
+                  left: isNarrow ? 10 : 12,
+                  right: isNarrow ? 10 : 12,
+                  maxWidth: 420,
+                  marginBottom: 6,
+                  background: THEME.sidebarBg,
+                  border: `1px solid ${THEME.border}`,
+                  borderRadius: 8,
+                  padding: 6,
+                  boxShadow: "0 12px 28px rgba(0, 0, 0, 0.65)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  maxHeight: 210,
+                  overflowY: "auto",
+                  zIndex: 40,
+                }}
+              >
+                {mentionCandidates.map((cand, idx) => {
+                  const active = idx === mentionActiveIndex;
+                  return (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      onClick={() => handleSelectMention(cand.handle)}
+                      onMouseEnter={() => setMentionActiveIndex(idx)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        width: "100%",
+                        padding: "7px 9px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: active ? THEME.greenSoft : "transparent",
+                        color: cand.isAll ? "#fde047" : THEME.text,
+                        cursor: "pointer",
+                        textAlign: "left",
+                        fontSize: 12,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: cand.isAll ? "#fde047" : THEME.accentInfo,
+                        }}
+                      >
+                        @{cand.handle}
+                      </span>
+                      <span
+                        style={{
+                          color: THEME.textMuted,
+                          fontSize: 11,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {cand.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {replyingTo && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "7px 14px",
+                  background: THEME.sidebarBg,
+                  borderBottom: `1px solid ${THEME.border}`,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ minWidth: 0, overflow: "hidden" }}>
+                  <span style={{ color: THEME.accentInfo, fontWeight: 700 }}>
+                    Respondendo a {replyingTo.author}:{" "}
+                  </span>
+                  <span
+                    style={{
+                      color: THEME.textMuted,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {replyingTo.preview}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyingTo(null)}
+                  title="Cancelar resposta"
+                  aria-label="Cancelar resposta"
+                  style={{
+                    background: THEME.surfaceBg,
+                    color: THEME.textMuted,
+                    border: `1px solid ${THEME.border}`,
+                    borderRadius: 5,
+                    padding: "2px 7px",
+                    fontSize: 11,
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSendMessage}
               style={{
-                flex: 1,
-                minWidth: 0,
-                padding: "10px 14px",
-                borderRadius: 8,
-                border: `1px solid ${THEME.border}`,
-                background: THEME.surfaceBg,
-                color: "#fff",
-                fontSize: 14,
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!canSend || !draft.trim()}
-              style={{
+                padding: isNarrow ? 10 : 12,
+                display: "flex",
+                gap: 8,
                 flexShrink: 0,
-                padding: isNarrow ? "0 14px" : "0 18px",
-                borderRadius: 8,
-                border: "none",
-                background: !canSend || !draft.trim() ? THEME.greenDisabled : THEME.greenPrimary,
-                color: "#fff",
-                fontWeight: 600,
-                cursor: !canSend || !draft.trim() ? "not-allowed" : "pointer",
+                minWidth: 0,
               }}
             >
-              Enviar
-            </button>
-          </form>
+              <input
+                ref={mainInputRef}
+                value={draft}
+                onChange={(e) => updateDraftAndMentions(e.target.value, e.currentTarget.selectionStart)}
+                onKeyDown={(e) => {
+                  if (mentionQuery !== null && mentionCandidates.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setMentionActiveIndex((prev) => (prev + 1) % mentionCandidates.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setMentionActiveIndex(
+                        (prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length
+                      );
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === "Tab") {
+                      e.preventDefault();
+                      const chosen = mentionCandidates[mentionActiveIndex] || mentionCandidates[0];
+                      if (chosen) handleSelectMention(chosen.handle);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setMentionQuery(null);
+                      setMentionStartIndex(null);
+                      return;
+                    }
+                  }
+                  if (e.key === "Escape" && replyingTo) {
+                    setReplyingTo(null);
+                  }
+                }}
+                disabled={!canSend}
+                placeholder={
+                  isTemporarilyBanned
+                    ? "Interação bloqueada durante o banimento temporário"
+                    : canSend
+                      ? viewMode === "dm"
+                        ? "Enviar mensagem direta (use @usuario)..."
+                        : `Enviar mensagem em #${activeChannel?.name || "canal"} (use @usuario ou @todos)...`
+                      : "Selecione uma conversa ou canal primeiro"
+                }
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: "10px 14px",
+                  borderRadius: 8,
+                  border: `1px solid ${THEME.border}`,
+                  background: THEME.surfaceBg,
+                  color: "#fff",
+                  fontSize: 14,
+                }}
+              />
+              <button
+                type="submit"
+                disabled={!canSend || !draft.trim()}
+                style={{
+                  flexShrink: 0,
+                  padding: isNarrow ? "0 14px" : "0 18px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: !canSend || !draft.trim() ? THEME.greenDisabled : THEME.greenPrimary,
+                  color: "#fff",
+                  fontWeight: 600,
+                  cursor: !canSend || !draft.trim() ? "not-allowed" : "pointer",
+                }}
+              >
+                Enviar
+              </button>
+            </form>
+          </div>
         )}
       </main>
 
@@ -6307,12 +7457,14 @@ export function App() {
                       >
                         <AvatarBadge
                           src={getAvatarForUser(m.author_id || m.sender_id)}
-                          label={m.author_display_name || m.author_username || "Utilizador"}
+                          label={m.author_display_name || m.author_username || "Usuário"}
                           size={16}
                         />
                         <span>{m.author_display_name || m.author_username}</span>
                       </div>
-                      <div style={{ color: THEME.text, wordBreak: "break-word" }}>{m.content}</div>
+                      <div style={{ color: THEME.text, wordBreak: "break-word" }}>
+                        {renderFormattedMessageContent(m.content, me?.username)}
+                      </div>
                     </div>
                   ))
                 )}
@@ -6622,7 +7774,7 @@ export function App() {
                   cursor: "pointer",
                 }}
               >
-                Guardar
+                Salvar
               </button>
             </div>
           </form>
@@ -6666,7 +7818,7 @@ export function App() {
                 {banModal.mode === "perm" ? "Banimento permanente" : "Banimento temporário"}
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted }}>
-                Utilizador: <strong>{banModal.member.display_name || banModal.member.username}</strong> (@
+                Usuário: <strong>{banModal.member.display_name || banModal.member.username}</strong> (@
                 {banModal.member.username})
               </p>
             </div>
@@ -6756,14 +7908,14 @@ export function App() {
                   cursor: banBusy ? "not-allowed" : "pointer",
                 }}
               >
-                {banBusy ? "A aplicar..." : "Confirmar banimento"}
+                {banBusy ? "Aplicando..." : "Confirmar banimento"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Modal de Definições Gerais do Servidor */}
+      {/* Modal de Configurações Gerais do Servidor */}
       {isServerSettingsOpen && activeServer && (
         <div
           role="dialog"
@@ -6805,7 +7957,7 @@ export function App() {
             >
               <div>
                 <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                  Definições do servidor
+                  Configurações do servidor
                 </h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: THEME.textMuted }}>
                   {activeServer.name}
@@ -6888,10 +8040,10 @@ export function App() {
             >
               {canManageServer && serverSettingsTab === "bans" ? (
                 loadingBans ? (
-                  <div style={{ fontSize: 13, color: THEME.textMuted }}>A carregar banidos...</div>
+                  <div style={{ fontSize: 13, color: THEME.textMuted }}>Carregando banidos...</div>
                 ) : serverBans.length === 0 ? (
                   <div style={{ fontSize: 13, color: THEME.textMuted }}>
-                    Nenhum utilizador banido neste servidor.
+                    Nenhum usuário banido neste servidor.
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -7012,7 +8164,7 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          {savingServerSettings ? "A guardar..." : "Guardar alterações"}
+                          {savingServerSettings ? "Aguarde..." : "Salvar alterações"}
                         </button>
                       </div>
                     </form>
@@ -7038,7 +8190,7 @@ export function App() {
                     {isServerOwner ? (
                       <>
                         <div style={{ fontSize: 12, color: THEME.textMuted }}>
-                          Como dono do servidor, pode eliminar este servidor permanentemente.
+                          Como dono do servidor, você pode excluir este servidor permanentemente.
                         </div>
                         <button
                           type="button"
@@ -7054,7 +8206,7 @@ export function App() {
                             cursor: "pointer",
                           }}
                         >
-                          Eliminar servidor
+                          Excluir servidor
                         </button>
                       </>
                     ) : (
@@ -7088,7 +8240,7 @@ export function App() {
         </div>
       )}
 
-      {/* Ecrã Geral de Definições */}
+      {/* Tela Geral de Configurações */}
       {isSettingsOpen && (
         <div
           role="dialog"
@@ -7134,10 +8286,10 @@ export function App() {
             >
               <div>
                 <h2 id="settings-modal-title" style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                  Definições
+                  Configurações
                 </h2>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: THEME.textMuted }}>
-                  Faça a gestão de dispositivos de áudio, câmara e do seu perfil.
+                  Gerencie seus dispositivos de áudio, câmera e seu perfil.
                 </p>
               </div>
               <button
@@ -7226,7 +8378,7 @@ export function App() {
                     }}
                   >
                     <span style={{ fontSize: 12, color: THEME.textMuted }}>
-                      Dispositivos detetados automaticamente ao ligar ou desligar.
+                      Dispositivos detectados automaticamente ao conectar ou desconectar.
                     </span>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button
@@ -7244,7 +8396,7 @@ export function App() {
                           cursor: "pointer",
                         }}
                       >
-                        {mediaDevices.isRefreshing ? "A atualizar..." : "Atualizar lista"}
+                        {mediaDevices.isRefreshing ? "Atualizando..." : "Atualizar lista"}
                       </button>
                       <button
                         type="button"
@@ -7311,7 +8463,7 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Predefinição do sistema</option>
+                      <option value="">Padrão do sistema</option>
                       {mediaDevices.audioInputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
                           {dev.label || `Microfone ${idx + 1}`}
@@ -7335,7 +8487,7 @@ export function App() {
                       htmlFor="settings-audio-output"
                       style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}
                     >
-                      Canal de saída de áudio (Coluna / Auscultadores)
+                      Saída de áudio (Caixa de som / Fones de ouvido)
                     </label>
                     <select
                       id="settings-audio-output"
@@ -7351,7 +8503,7 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Predefinição do sistema</option>
+                      <option value="">Padrão do sistema</option>
                       {mediaDevices.audioOutputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
                           {dev.label || `Saída de áudio ${idx + 1}`}
@@ -7383,7 +8535,7 @@ export function App() {
                         htmlFor="settings-video-input"
                         style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}
                       >
-                        Câmara (Vídeo)
+                        Câmera (Vídeo)
                       </label>
                       <button
                         type="button"
@@ -7399,7 +8551,7 @@ export function App() {
                           cursor: "pointer",
                         }}
                       >
-                        {cameraPreviewStream ? "Parar pré-visualização" : "Testar câmara"}
+                        {cameraPreviewStream ? "Parar pré-visualização" : "Testar câmera"}
                       </button>
                     </div>
 
@@ -7422,10 +8574,10 @@ export function App() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="">Predefinição do sistema</option>
+                      <option value="">Padrão do sistema</option>
                       {mediaDevices.videoInputs.map((dev, idx) => (
                         <option key={dev.deviceId || idx} value={dev.deviceId}>
-                          {dev.label || `Câmara ${idx + 1}`}
+                          {dev.label || `Câmera ${idx + 1}`}
                         </option>
                       ))}
                     </select>
@@ -7469,7 +8621,7 @@ export function App() {
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <AvatarBadge
                       src={getAvatarForUser(me?.id, me?.avatar_url)}
-                      label={me?.display_name || me?.username || "Utilizador"}
+                      label={me?.display_name || me?.username || "Usuário"}
                       size={52}
                     />
                     <div>
@@ -7548,7 +8700,7 @@ export function App() {
                 Avatar do perfil
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Envie uma foto ou GIF, ou cole o URL e ajuste o recorte, tamanho e posição.
+                Envie uma foto ou GIF, ou cole a URL e ajuste o recorte, tamanho e posição.
               </p>
             </div>
 
@@ -7595,7 +8747,7 @@ export function App() {
                   cursor: savingAvatar ? "not-allowed" : "pointer",
                 }}
               >
-                {savingAvatar ? "A guardar..." : "Guardar"}
+                {savingAvatar ? "Aguarde..." : "Salvar"}
               </button>
             </div>
           </form>
@@ -7642,14 +8794,14 @@ export function App() {
                 Adicionar amigo
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Escreva o nome ou @username para pesquisar e enviar um pedido de amizade.
+                Digite o nome ou @username para buscar e enviar um pedido de amizade.
               </p>
             </div>
 
             <input
               value={friendSearchInput}
               onChange={(e) => setFriendSearchInput(e.target.value)}
-              placeholder="Pesquisar por nome ou @username..."
+              placeholder="Buscar por nome ou @username..."
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
@@ -7679,15 +8831,15 @@ export function App() {
             >
               {cleanedFriendQuery.length < 2 ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  Escreva pelo menos 2 caracteres para ver os resultados da pesquisa.
+                  Digite pelo menos 2 caracteres para ver os resultados da busca.
                 </div>
               ) : isSearchingUsers ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  A pesquisar utilizadores...
+                  Buscando usuários...
                 </div>
               ) : searchResults.length === 0 ? (
                 <div style={{ fontSize: 12, color: THEME.textMuted, padding: "6px 2px" }}>
-                  Nenhum utilizador encontrado para &ldquo;{cleanedFriendQuery}&rdquo;.
+                  Nenhum usuário encontrado para &ldquo;{cleanedFriendQuery}&rdquo;.
                 </div>
               ) : (
                 searchResults.map((u) => {
@@ -7780,7 +8932,7 @@ export function App() {
                           {alreadySent
                             ? "Enviado"
                             : isSending
-                              ? "A enviar..."
+                              ? "Enviando..."
                               : "Enviar pedido"}
                         </button>
                       )}
@@ -7842,7 +8994,7 @@ export function App() {
                       : "pointer",
                 }}
               >
-                {sendingRequestToId ? "A enviar..." : "Enviar pedido"}
+                {sendingRequestToId ? "Enviando..." : "Enviar pedido"}
               </button>
             </div>
           </form>
@@ -7889,7 +9041,7 @@ export function App() {
                 Criar novo servidor
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.4 }}>
-                Indique o nome do servidor e confirme para o criar.
+                Informe o nome do servidor e confirme para criá-lo.
               </p>
             </div>
 
@@ -7954,7 +9106,7 @@ export function App() {
         </div>
       )}
 
-      {/* Caixa de diálogo de eliminação */}
+      {/* Caixa de diálogo de exclusão */}
       {pendingDelete && (
         <div
           role="dialog"
@@ -7990,10 +9142,10 @@ export function App() {
           >
             <div>
               <h2 id="delete-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-                Eliminar mensagem
+                Excluir mensagem
               </h2>
               <p style={{ margin: "6px 0 0", fontSize: 13, color: THEME.textMuted, lineHeight: 1.45 }}>
-                Como pretende eliminar esta mensagem?
+                Como você deseja excluir esta mensagem?
               </p>
             </div>
 
@@ -8030,7 +9182,7 @@ export function App() {
                   textAlign: "left",
                 }}
               >
-                Eliminar apenas para mim
+                Excluir apenas para mim
               </button>
 
               {pendingDelete.isMine && (
@@ -8051,7 +9203,7 @@ export function App() {
                     textAlign: "left",
                   }}
                 >
-                  {isDeleteModalBusy ? "A eliminar para todos..." : "Eliminar para todos"}
+                  {isDeleteModalBusy ? "Excluindo para todos..." : "Excluir para todos"}
                 </button>
               )}
 
@@ -8078,6 +9230,11 @@ export function App() {
           </div>
         </div>
       )}
+
+      <SplashScreen
+        visible={showSplash}
+        statusText={wsConnected ? "Sincronizando conversa..." : "Conectando ao servidor..."}
+      />
     </div>
   );
 }

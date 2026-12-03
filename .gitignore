@@ -1,6 +1,10 @@
 ﻿node_modules/
 dist/
 build/
+release/
+apps/desktop/release/
+apps/desktop/dist/
+apps/web/dist/
 .vite/
 *.log
 .env

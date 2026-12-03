@@ -3,6 +3,7 @@
 const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3333/ws";
 
 export type CallScope = "dm" | "voice";
+export type PresenceStatus = "online" | "offline";
 
 export interface CallSignalPayload {
   scope: CallScope;
@@ -28,7 +29,7 @@ export type WsIncomingEvent =
   | { type: "channel:new"; data: { serverId: string; message: ChannelMessage } }
   | { type: "friend:request"; data: FriendItem }
   | { type: "friend:accepted"; data: FriendItem }
-  | { type: "presence:update"; data: { userId: string; status: "online" | "offline" } }
+  | { type: "presence:update"; data: { userId: string; status: PresenceStatus } }
   | { type: "user:avatar:updated"; data: { userId: string; avatar_url?: string | null } }
   | { type: "call:incoming"; data: CallSignalPayload }
   | { type: "call:accepted"; data: CallSignalPayload }
@@ -89,6 +90,13 @@ export class ChatSocketClient {
       throw new Error("WebSocket não conectado.");
     }
     this.ws.send(JSON.stringify(payload));
+  }
+
+  sendPresence(status: PresenceStatus) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    this.ws.send(JSON.stringify({ type: "presence:update", status }));
   }
 
   sendDmMessage(dmChannelId: string, content: string) {
