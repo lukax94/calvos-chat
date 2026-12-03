@@ -126,6 +126,54 @@ function formatRemainingDuration(expiresAtIso: string, nowMs: number): string {
   return parts.join(" ");
 }
 
+function RemoteAudioPlayer({
+  stream,
+  audioOutputId,
+  volumePercent = 100,
+  muted = false,
+}: {
+  stream: MediaStream | null;
+  audioOutputId?: string;
+  volumePercent?: number;
+  muted?: boolean;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!stream) {
+      el.srcObject = null;
+      return;
+    }
+    el.srcObject = stream;
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  useEffect(() => {
+    if (!audioOutputId) return;
+    void applyAudioOutputDevice(audioRef.current, audioOutputId);
+  }, [audioOutputId, stream]);
+
+  usePeerVolumeGain({
+    stream,
+    volumePercent,
+    muted,
+    audioOutputId,
+    fallbackAudioRef: audioRef,
+  });
+
+  return (
+    <audio
+      ref={audioRef}
+      autoPlay
+      playsInline
+      muted={muted}
+      style={{ display: "none" }}
+    />
+  );
+}
+
 function AvatarBadge({
   src,
   label,
@@ -1260,7 +1308,7 @@ export function App() {
       }
     }
     return map;
-  }, [dms, friends, serverMembers]);
+  }, [dms, friends, me, serverMembers]);
 
   const memberAvatarById = useMemo(() => {
     const map = new Map<string, string>();
@@ -3137,6 +3185,17 @@ export function App() {
         boxSizing: "border-box",
       }}
     >
+      {/* Reprodução dedicada de áudio para todos os peers remotos (com ou sem vídeo) */}
+      {call.remotePeers.map((peer: RemotePeerStream) => (
+        <RemoteAudioPlayer
+          key={`remote-audio-${peer.userId}`}
+          stream={peer.stream}
+          audioOutputId={mediaDevices.prefs.audioOutputId}
+          volumePercent={peerVolumes[peer.userId] ?? 100}
+          muted={call.audioMuted}
+        />
+      ))}
+
       {/* Faixa 1: Servidores e DMs */}
       <nav
         style={{
