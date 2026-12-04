@@ -57,24 +57,46 @@ export function useSoundEffects(options?: { enabled?: boolean; isRinging?: boole
 
   const ctxRef = useRef<AudioContext | null>(null);
   const ringIntervalRef = useRef<number | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
-  const runWithCtx = useCallback(
-    (fn: (ctx: AudioContext) => void) => {
-      if (!enabled) return;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const unlock = () => {
       const ctx = ensureActiveContext(ctxRef);
-      if (!ctx) return;
-
-      if (ctx.state === "suspended") {
-        void ctx
-          .resume()
-          .then(() => fn(ctx))
-          .catch(() => {});
-      } else {
-        fn(ctx);
+      if (ctx && ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
       }
-    },
-    [enabled]
-  );
+    };
+
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    window.addEventListener("focus", unlock, { passive: true });
+
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      window.removeEventListener("focus", unlock);
+    };
+  }, []);
+
+  const runWithCtx = useCallback((fn: (ctx: AudioContext) => void) => {
+    if (!enabledRef.current) return;
+    const ctx = ensureActiveContext(ctxRef);
+    if (!ctx) return;
+
+    if (ctx.state === "suspended") {
+      void ctx
+        .resume()
+        .then(() => {
+          if (enabledRef.current) fn(ctx);
+        })
+        .catch(() => {});
+    } else {
+      fn(ctx);
+    }
+  }, []);
 
   const playMessageReceived = useCallback(() => {
     runWithCtx((ctx) => {
@@ -95,14 +117,14 @@ export function useSoundEffects(options?: { enabled?: boolean; isRinging?: boole
         durationSec: 0.085,
         delaySec: 0,
         type: "triangle",
-        gainPeak: 0.16,
+        gainPeak: 0.18,
       });
       playTone(ctx, {
         freq: 659.25,
         durationSec: 0.12,
         delaySec: 0.075,
         type: "triangle",
-        gainPeak: 0.16,
+        gainPeak: 0.18,
       });
     });
   }, [runWithCtx]);
@@ -114,14 +136,14 @@ export function useSoundEffects(options?: { enabled?: boolean; isRinging?: boole
         durationSec: 0.085,
         delaySec: 0,
         type: "triangle",
-        gainPeak: 0.15,
+        gainPeak: 0.16,
       });
       playTone(ctx, {
         freq: 392.0,
         durationSec: 0.12,
         delaySec: 0.075,
         type: "triangle",
-        gainPeak: 0.15,
+        gainPeak: 0.16,
       });
     });
   }, [runWithCtx]);
@@ -209,14 +231,14 @@ export function useSoundEffects(options?: { enabled?: boolean; isRinging?: boole
         durationSec: 0.15,
         delaySec: 0,
         type: "sine",
-        gainPeak: 0.2,
+        gainPeak: 0.22,
       });
       playTone(ctx, {
         freq: 987.77,
         durationSec: 0.19,
         delaySec: 0.16,
         type: "sine",
-        gainPeak: 0.2,
+        gainPeak: 0.22,
       });
     });
   }, [runWithCtx]);

@@ -1161,6 +1161,22 @@ export function App() {
   const [cameraPreviewError, setCameraPreviewError] = useState<string | null>(null);
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
 
+  const [micGainPercent, setMicGainPercent] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem("calvos_chat_mic_gain_v1");
+      const parsed = saved ? Number(saved) : 100;
+      return Number.isFinite(parsed) ? Math.max(0, Math.min(200, Math.round(parsed))) : 100;
+    } catch {
+      return 100;
+    }
+  });
+  const micGainNodeRef = useRef<GainNode | null>(null);
+  const micTestCtxRef = useRef<AudioContext | null>(null);
+  const micTestRawStreamRef = useRef<MediaStream | null>(null);
+  const micTestAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [isMicTesting, setIsMicTesting] = useState(false);
+  const [micTestError, setMicTestError] = useState<string | null>(null);
+
   const [avatarsByUser, setAvatarsByUser] = useState<AvatarsMap>(() => loadAvatarsMap());
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [avatarDraftUrl, setAvatarDraftUrl] = useState("");
@@ -2728,6 +2744,110 @@ export function App() {
     );
   }
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("calvos_chat_mic_gain_v1", String(micGainPercent));
+    } catch {
+      // ignora erro de cota
+    }
+    if (micGainNodeRef.current && micTestCtxRef.current) {
+      try {
+        micGainNodeRef.current.gain.setTargetAtTime(
+          micGainPercent / 100,
+          micTestCtxRef.current.currentTime,
+          0.015
+        );
+      } catch {
+        micGainNodeRef.current.gain.value = micGainPercent / 100;
+      }
+    }
+  }, [micGainPercent]);
+
+  function stopMicTest() {
+    if (micTestRawStreamRef.current) {
+      micTestRawStreamRef.current.getTracks().forEach((t) => t.stop());
+      micTestRawStreamRef.current = null;
+    }
+    if (micTestAudioRef.current) {
+      micTestAudioRef.current.srcObject = null;
+    }
+    if (micTestCtxRef.current && micTestCtxRef.current.state !== "closed") {
+      void micTestCtxRef.current.close().catch(() => {});
+    }
+    micTestCtxRef.current = null;
+    micGainNodeRef.current = null;
+    setIsMicTesting(false);
+    setMicTestError(null);
+  }
+
+  async function handleToggleMicTest() {
+    if (isMicTesting) {
+      stopMicTest();
+      return;
+    }
+
+    setMicTestError(null);
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) {
+        setMicTestError("Web Audio API não suportada neste dispositivo.");
+        return;
+      }
+
+      const audioConstraint: MediaTrackConstraints | boolean = mediaDevices.prefs.audioInputId
+        ? { deviceId: { exact: mediaDevices.prefs.audioInputId } }
+        : true;
+
+      const rawStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraint,
+        video: false,
+      });
+
+      const ctx = new AudioCtx();
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+
+      const source = ctx.createMediaStreamSource(rawStream);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = micGainPercent / 100;
+      const dest = ctx.createMediaStreamDestination();
+
+      source.connect(gainNode);
+      gainNode.connect(dest);
+
+      micTestRawStreamRef.current = rawStream;
+      micTestCtxRef.current = ctx;
+      micGainNodeRef.current = gainNode;
+
+      const audioEl = micTestAudioRef.current;
+      if (audioEl) {
+        audioEl.srcObject = dest.stream;
+        audioEl.muted = false;
+        if (mediaDevices.prefs.audioOutputId) {
+          await applyAudioOutputDevice(audioEl, mediaDevices.prefs.audioOutputId);
+        }
+        await audioEl.play().catch(() => {});
+      }
+
+      setIsMicTesting(true);
+      await mediaDevices.refreshDevices();
+    } catch (err) {
+      stopMicTest();
+      setMicTestError(
+        err instanceof Error ? err.message : "Não foi possível iniciar o teste de microfone."
+      );
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      stopMicTest();
+    };
+  }, []);
+
   function stopCameraPreview() {
     setCameraPreviewStream((prev) => {
       prev?.getTracks().forEach((t) => t.stop());
@@ -2767,6 +2887,7 @@ export function App() {
 
   function closeSettingsModal() {
     stopCameraPreview();
+    stopMicTest();
     setIsSettingsOpen(false);
   }
 
@@ -9122,6 +9243,108 @@ export function App() {
                         </option>
                       ))}
                     </select>
+
+                    <div
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 10,
+                        borderTop: `1px solid ${THEME.border}`,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <label
+                          htmlFor="settings-mic-gain"
+                          style={{ fontSize: 12, fontWeight: 600, color: THEME.text }}
+                        >
+                          Ganho de entrada do microfone
+                        </label>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: THEME.accentInfo }}>
+                            {micGainPercent}%
+                          </span>
+                          {micGainPercent !== 100 && (
+                            <button
+                              type="button"
+                              onClick={() => setMicGainPercent(100)}
+                              style={{
+                                padding: "2px 6px",
+                                borderRadius: 4,
+                                border: `1px solid ${THEME.border}`,
+                                background: THEME.surfaceBg,
+                                color: THEME.textMuted,
+                                fontSize: 10,
+                                cursor: "pointer",
+                              }}
+                            >
+                              100%
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        id="settings-mic-gain"
+                        type="range"
+                        min={0}
+                        max={200}
+                        step={1}
+                        value={micGainPercent}
+                        onChange={(e) => setMicGainPercent(Number(e.target.value))}
+                        style={{
+                          width: "100%",
+                          accentColor: THEME.greenPrimary,
+                          cursor: "pointer",
+                        }}
+                      />
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span style={{ fontSize: 11, color: THEME.textMuted }}>
+                          {isMicTesting
+                            ? "Escutando microfone ao vivo (use fones para evitar eco)."
+                            : "Teste como sua voz soa com o ganho atual."}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleMicTest()}
+                          style={{
+                            padding: "5px 10px",
+                            borderRadius: 6,
+                            border: "none",
+                            background: isMicTesting ? THEME.danger : THEME.greenPrimary,
+                            color: "#fff",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {isMicTesting ? "Parar teste de mic" : "Testar microfone"}
+                        </button>
+                      </div>
+
+                      <audio ref={micTestAudioRef} autoPlay playsInline style={{ display: "none" }} />
+
+                      {micTestError && (
+                        <div style={{ fontSize: 12, color: "#f87171" }}>{micTestError}</div>
+                      )}
+                    </div>
                   </div>
 
                   <div
