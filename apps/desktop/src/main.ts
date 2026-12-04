@@ -12,6 +12,32 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 
+import { autoUpdater } from "electron-updater";
+
+function registerAutoUpdater(): void {
+  if (!app.isPackaged) return;
+
+  
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("error", (err) => {
+    console.error("[AutoUpdater] Erro ao verificar/baixar atualização:", err);
+  });
+
+  autoUpdater.on("update-available", (info) => {
+    console.log("[AutoUpdater] Nova versão disponível:", info.version);
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    console.log("[AutoUpdater] Atualização baixada:", info.version);
+  });
+
+  void autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+    console.error("[AutoUpdater] Falha ao iniciar checagem:", err);
+  });
+}
+
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "http://localhost:5173";
 const isDev = !app.isPackaged;
 

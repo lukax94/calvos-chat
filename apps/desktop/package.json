@@ -36,6 +36,13 @@
         ]
       }
     ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "lukax94",
+        "repo": "calvos-chat"
+      }
+    ],
     "win": {
       "target": [
         "nsis"
@@ -56,5 +63,8 @@
   },
   "allowScripts": {
     "electron@33.4.11": true
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

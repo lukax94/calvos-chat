@@ -13,6 +13,28 @@ let tray = null;
 let isQuitting = false;
 let selectedDisplaySourceId = null;
 
+const { autoUpdater } = require("electron-updater");
+
+function registerAutoUpdater() {
+  if (!electron_1.app.isPackaged) return;
+
+  autoUpdater.crossOriginHeaders = () => [];
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("error", (err) => {
+    console.error("[AutoUpdater] Erro ao verificar/baixar atualização:", err);
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    console.log("[AutoUpdater] Atualização baixada:", info.version);
+  });
+
+  void autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+    console.error("[AutoUpdater] Falha ao iniciar checagem:", err);
+  });
+}
+
 function resolveExistingPath(candidates) {
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) {

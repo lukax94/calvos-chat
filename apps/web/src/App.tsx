@@ -1699,10 +1699,22 @@ export function App() {
     try {
       const current = loadMessageCache();
       if (activeDmId && dmMessages.length > 0) {
-        current.dms[activeDmId] = dmMessages.slice(-200);
+        const validDmMsgs = dmMessages.filter((m: any) => {
+          const msgDmId = m?.dm_channel_id ?? m?.dmChannelId ?? m?.dm_id;
+          return !msgDmId || msgDmId === activeDmId;
+        });
+        if (validDmMsgs.length > 0) {
+          current.dms[activeDmId] = validDmMsgs.slice(-200);
+        }
       }
       if (activeChannelId && channelMessages.length > 0) {
-        current.channels[activeChannelId] = channelMessages.slice(-200);
+        const validChMsgs = channelMessages.filter((m: any) => {
+          const msgChId = m?.channel_id ?? m?.channelId;
+          return !msgChId || msgChId === activeChannelId;
+        });
+        if (validChMsgs.length > 0) {
+          current.channels[activeChannelId] = validChMsgs.slice(-200);
+        }
       }
       localStorage.setItem(MSG_CACHE_STORAGE_KEY, JSON.stringify(current));
     } catch {
@@ -3368,7 +3380,8 @@ export function App() {
               checkMentionNotification(dmMsg.content, dmSenderId);
             }
           }
-          if (dmMsg.dm_channel_id === activeDmIdRef.current) {
+          const incomingDmId = dmMsg.dm_channel_id ?? dmMsg.dmChannelId ?? dmMsg.dm_id;
+          if (incomingDmId && incomingDmId === activeDmIdRef.current) {
             setDmMessages((prev) =>
               prev.some((m) => m.id === dmMsg.id) ? prev : [...prev, dmMsg]
             );
@@ -3565,22 +3578,38 @@ export function App() {
     setReplyingTo(null);
     setMentionQuery(null);
     setMentionStartIndex(null);
+    setDmMessages([]);
     if (!activeDmId) {
-      setDmMessages([]);
       return;
     }
-    const cached = loadMessageCache().dms[activeDmId] || [];
+    const targetDmId = activeDmId;
+    const cached = (loadMessageCache().dms[targetDmId] || []).filter((m: any) => {
+      const msgDmId = m?.dm_channel_id ?? m?.dmChannelId ?? m?.dm_id;
+      return !msgDmId || msgDmId === targetDmId;
+    });
     if (cached.length > 0) {
-      setDmMessages((prev) => mergeMessagesById(prev, cached));
+      setDmMessages(mergeMessagesById([], cached));
     }
     if (!token || viewMode !== "dm") {
       return;
     }
+    let cancelled = false;
     api
-      .getDmMessages(activeDmId, token)
+      .getDmMessages(targetDmId, token)
       .then((res) => {
-        const list = Array.isArray(res?.messages) ? res.messages : [];
-        setDmMessages((prev) => (list.length > 0 ? mergeMessagesById(prev, list) : prev.length > 0 ? prev : list));
+        if (cancelled || activeDmIdRef.current !== targetDmId) return;
+        const rawList = Array.isArray(res?.messages) ? res.messages : [];
+        const list = rawList.filter((m: any) => {
+          const msgDmId = m?.dm_channel_id ?? m?.dmChannelId ?? m?.dm_id;
+          return !msgDmId || msgDmId === targetDmId;
+        });
+        setDmMessages((prev) => {
+          const prevFiltered = prev.filter((m: any) => {
+            const msgDmId = m?.dm_channel_id ?? m?.dmChannelId ?? m?.dm_id;
+            return !msgDmId || msgDmId === targetDmId;
+          });
+          return list.length > 0 ? mergeMessagesById(prevFiltered, list) : list;
+        });
         setReplyMetaByMessageId((prev) => {
           const next = { ...prev };
           for (const item of list) {
@@ -3591,6 +3620,10 @@ export function App() {
         });
       })
       .catch((err: unknown) => console.error(err));
+
+    return () => {
+      cancelled = true;
+    };
   }, [token, activeDmId, viewMode]);
 
   useEffect(() => {
@@ -3629,23 +3662,38 @@ export function App() {
     setReplyingTo(null);
     setMentionQuery(null);
     setMentionStartIndex(null);
+    setChannelMessages([]);
     if (!activeChannelId) {
       return;
     }
-    const cached = loadMessageCache().channels[activeChannelId] || [];
+    const targetChId = activeChannelId;
+    const cached = (loadMessageCache().channels[targetChId] || []).filter((m: any) => {
+      const msgChId = m?.channel_id ?? m?.channelId;
+      return !msgChId || msgChId === targetChId;
+    });
     if (cached.length > 0) {
-      setChannelMessages((prev) => mergeMessagesById(prev, cached));
+      setChannelMessages(mergeMessagesById([], cached));
     }
     if (!token || viewMode !== "server" || isActiveChannelVoice) {
       return;
     }
+    let cancelled = false;
     api
-      .getChannelMessages(activeChannelId, token)
+      .getChannelMessages(targetChId, token)
       .then((res) => {
-        const list = Array.isArray(res?.messages) ? res.messages : [];
-        setChannelMessages((prev) =>
-          list.length > 0 ? mergeMessagesById(prev, list) : prev.length > 0 ? prev : list
-        );
+        if (cancelled || activeChannelIdRef.current !== targetChId) return;
+        const rawList = Array.isArray(res?.messages) ? res.messages : [];
+        const list = rawList.filter((m: any) => {
+          const msgChId = m?.channel_id ?? m?.channelId;
+          return !msgChId || msgChId === targetChId;
+        });
+        setChannelMessages((prev) => {
+          const prevFiltered = prev.filter((m: any) => {
+            const msgChId = m?.channel_id ?? m?.channelId;
+            return !msgChId || msgChId === targetChId;
+          });
+          return list.length > 0 ? mergeMessagesById(prevFiltered, list) : list;
+        });
         setReplyMetaByMessageId((prev) => {
           const next = { ...prev };
           for (const item of list) {
@@ -3661,6 +3709,10 @@ export function App() {
           console.error(err);
         }
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, [token, activeChannelId, viewMode, isActiveChannelVoice]);
 
   useEffect(() => {
