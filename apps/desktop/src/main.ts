@@ -1,4 +1,14 @@
-import { app, BrowserWindow, Menu, shell, Tray } from "electron";
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  ipcMain,
+  Menu,
+  nativeImage,
+  session,
+  shell,
+  Tray,
+} from "electron";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -8,6 +18,7 @@ const isDev = !app.isPackaged;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let selectedDisplaySourceId: string | null = null;
 
 function resolveExistingPath(candidates: string[]): string {
   for (const candidate of candidates) {
@@ -31,6 +42,107 @@ function getPackagedWebIndexPath(): string {
     path.join(__dirname, "..", "..", "web", "dist", "index.html"),
     path.join(__dirname, "..", "..", "..", "web", "dist", "index.html"),
   ]);
+}
+
+function buildUnreadBadgeOverlay(unreadCount: number) {
+  if (unreadCount <= 0) {
+    return null;
+  }
+
+  const label = unreadCount > 99 ? "99+" : String(unreadCount);
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+      <circle cx="16" cy="16" r="14" fill="#ef4444" stroke="#090c0f" stroke-width="2" />
+      <text
+        x="16"
+        y="${label.length >= 3 ? "19.5" : "21"}"
+        text-anchor="middle"
+        font-family="Segoe UI, Arial, sans-serif"
+        font-size="${label.length >= 3 ? "11" : "14"}"
+        font-weight="700"
+        fill="#ffffff"
+      >${label}</text>
+    </svg>
+  `.trim();
+
+  const dataUrl = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+  const img = nativeImage.createFromDataURL(dataUrl);
+  return img.isEmpty() ? null : img;
+}
+
+function updateTaskbarUnreadBadge(unreadCount: number): void {
+  if (process.platform !== "win32") return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  const safeCount = Number.isFinite(unreadCount) ? Math.max(0, Math.floor(unreadCount)) : 0;
+  const overlay = buildUnreadBadgeOverlay(safeCount);
+  const description =
+    safeCount > 0
+      ? `${safeCount} ${safeCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`
+      : "Sem mensagens não lidas";
+
+  mainWindow.setOverlayIcon(overlay, description);
+}
+
+function registerDesktopIpcHandlers(): void {
+  ipcMain.handle("desktop:set-screen-source", (_event, sourceId: string | null) => {
+    selectedDisplaySourceId = sourceId;
+    return true;
+  });
+
+  ipcMain.handle("desktop:get-screen-sources", async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ["screen", "window"],
+      thumbnailSize: { width: 320, height: 180 },
+      fetchWindowIcons: true,
+    });
+
+    return sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      kind: source.id.startsWith("screen:") ? "screen" : "window",
+      thumbnailDataUrl: source.thumbnail.isEmpty() ? null : source.thumbnail.toDataURL(),
+      appIconDataUrl:
+        source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : null,
+    }));
+  });
+
+  ipcMain.handle("calvos:set-unread-count", (_event, unreadCount: number) => {
+    updateTaskbarUnreadBadge(unreadCount);
+    return true;
+  });
+
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ["screen", "window"],
+        thumbnailSize: { width: 1, height: 1 },
+      });
+
+      const chosen =
+        (selectedDisplaySourceId
+          ? sources.find((s) => s.id === selectedDisplaySourceId)
+          : undefined) ||
+        sources.find((s) => s.id.startsWith("screen:")) ||
+        sources[0];
+
+      selectedDisplaySourceId = null;
+
+      if (!chosen) {
+        callback({ video: undefined as never });
+        return;
+      }
+
+      if (process.platform === "win32") {
+        callback({ video: chosen, audio: "loopback" });
+      } else {
+        callback({ video: chosen });
+      }
+    } catch {
+      selectedDisplaySourceId = null;
+      callback({ video: undefined as never });
+    }
+  });
 }
 
 function showOrCreateMainWindow(): void {
@@ -163,6 +275,7 @@ app.on("before-quit", () => {
 });
 
 app.whenReady().then(() => {
+  registerDesktopIpcHandlers();
   createMainWindow();
   createTray();
 

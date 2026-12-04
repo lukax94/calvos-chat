@@ -26,6 +26,7 @@ const HIDDEN_MESSAGES_STORAGE_KEY = "calvos_chat_hidden_messages_v1";
 const SESSION_NAV_STORAGE_KEY = "calvos_chat_nav_v1";
 const AVATARS_STORAGE_KEY = "calvos_chat_avatars_v1";
 const MSG_CACHE_STORAGE_KEY = "calvos_chat_msg_cache_v1";
+const UNREAD_COUNTS_STORAGE_KEY = "calvos_chat_unread_v1";
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutos sem interação -> ausente
 const WEB_AWAY_AWAY_OFFLINE_MS = 20 * 60 * 1000; // 20 minutos após fechar/sair da aba web -> offline
@@ -49,9 +50,47 @@ const THEME = {
   accentInfo: "#4ade80",
 };
 
+
+export interface DesktopScreenSource {
+  id: string;
+  name: string;
+  kind: "screen" | "window";
+  thumbnailDataUrl: string | null;
+  appIconDataUrl: string | null;
+}
+
+export interface CalvosDesktopBridge {
+  platform?: string;
+  isDesktop?: boolean;
+  onBeforeQuit?: (callback: () => void) => (() => void) | void;
+  getScreenSources?: () => Promise<DesktopScreenSourceOption[]>;
+  setScreenSource?: (sourceId: string | null) => Promise<boolean> | boolean | void;
+  setUnreadCount?: (unreadCount: number) => Promise<boolean> | boolean | void;
+}
+
+declare global {
+  interface Window {
+    calvosDesktop?: CalvosDesktopBridge;
+  }
+}
+
+interface DesktopScreenSourceOption {
+  id: string;
+  name: string;
+  kind: "screen" | "window";
+  thumbnailDataUrl: string | null;
+  appIconDataUrl: string | null;
+}
+
+type DeliveryReceiptState = "sent" | "delivered" | "read";
+
 type MessageWithMeta = (ChatMessage | ChannelMessage) & {
   edited_at?: string | null;
   editedAt?: string | null;
+  delivered_at?: string | null;
+  deliveredAt?: string | null;
+  read_at?: string | null;
+  readAt?: string | null;
 };
 
 type DeleteScope = "dm" | "channel";
@@ -113,6 +152,7 @@ type TileStreamCacheMap = Map<string, CachedTileStreamEntry>;
 
 type HiddenMessagesMap = Record<string, Record<string, string[]>>;
 type AvatarsMap = Record<string, string>;
+type UnreadCountMap = Record<string, number>;
 
 interface PersistedNavState {
   viewMode?: "dm" | "server";
@@ -888,6 +928,49 @@ function getEditedTimestamp(msg: MessageWithMeta): string | null | undefined {
   return msg.edited_at ?? msg.editedAt;
 }
 
+function resolveDeliveryState(
+  msg: MessageWithMeta,
+  overrides?: Record<string, DeliveryReceiptState>
+): DeliveryReceiptState {
+  if (overrides && msg.id && overrides[msg.id]) {
+    return overrides[msg.id];
+  }
+  const anyMsg = msg as Record<string, unknown>;
+  if (msg.read_at || msg.readAt || anyMsg.read === true || anyMsg.status === "read") {
+    return "read";
+  }
+  if (
+    msg.delivered_at ||
+    msg.deliveredAt ||
+    anyMsg.delivered === true ||
+    anyMsg.status === "delivered"
+  ) {
+    return "delivered";
+  }
+  return "sent";
+}
+
+function DeliveryReceiptBadge({ state }: { state: DeliveryReceiptState }) {
+  const isRead = state === "read";
+  const isDelivered = state === "delivered" || isRead;
+  const label = isRead ? "Lida" : isDelivered ? "Entregue" : "Enviada";
+  const symbol = isDelivered ? "✓✓" : "✓";
+
+  return (
+    <span
+      title={label}
+      style={{
+        fontSize: 10,
+        fontWeight: 700,
+        color: isRead ? THEME.accentInfo : isDelivered ? THEME.text : THEME.textMuted,
+        letterSpacing: "-0.3px",
+      }}
+    >
+      {symbol} {label}
+    </span>
+  );
+}
+
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
   if (typeof err === "object" && err !== null && "message" in err) {
@@ -922,6 +1005,17 @@ function loadPersistedNav(): PersistedNavState {
 function loadAvatarsMap(): AvatarsMap {
   try {
     const raw = localStorage.getItem(AVATARS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadUnreadMap(): UnreadCountMap {
+  try {
+    const raw = localStorage.getItem(UNREAD_COUNTS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return typeof parsed === "object" && parsed !== null ? parsed : {};
@@ -1013,6 +1107,22 @@ export function App() {
   const [screenShareFps, setScreenShareFps] = useState<15 | 30 | 60>(30);
   const [spotlightTileKey, setSpotlightTileKey] = useState<string | null>(null);
 
+  const [isScreenPickerOpen, setIsScreenPickerOpen] = useState(false);
+  const [screenSources, setScreenSources] = useState<DesktopScreenSourceOption[]>([]);
+  const [loadingScreenSources, setLoadingScreenSources] = useState(false);
+  const [pendingScreenQuality, setPendingScreenQuality] = useState<{
+    width: number;
+    height: number;
+    frameRate: number;
+  } | null>(null);
+
+  const [unreadByConversation, setUnreadByConversation] = useState<UnreadCountMap>(() =>
+    loadUnreadMap()
+  );
+  const [receiptsByMessageId, setReceiptsByMessageId] = useState<
+    Record<string, DeliveryReceiptState>
+  >({});
+
   const [persistedVoiceChannelId, setPersistedVoiceChannelId] = useState<string | null>(
     initialNav.activeVoiceChannelId ?? null
   );
@@ -1060,6 +1170,8 @@ export function App() {
   const [viewMode, setViewMode] = useState<"dm" | "server">(
     initialNav.viewMode === "server" ? "server" : "dm"
   );
+  const viewModeRef = useRef<"dm" | "server">(viewMode);
+  viewModeRef.current = viewMode;
   const [showRightPanelOnSmall, setShowRightPanelOnSmall] = useState(false);
 
   const [voiceChatOpen, setVoiceChatOpen] = useState(false);
@@ -1177,6 +1289,86 @@ export function App() {
   const idleTimerRef = useRef<number | null>(null);
   const webAwayOfflineTimerRef = useRef<number | null>(null);
 
+  const totalUnreadCount = useMemo(() => {
+    return Object.values(unreadByConversation).reduce(
+      (sum, val) => sum + (typeof val === "number" && val > 0 ? val : 0),
+      0
+    );
+  }, [unreadByConversation]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(UNREAD_COUNTS_STORAGE_KEY, JSON.stringify(unreadByConversation));
+    } catch {
+      // ignora erro de cota
+    }
+    if (window.calvosDesktop?.setUnreadCount) {
+      void Promise.resolve(window.calvosDesktop?.setUnreadCount?.(totalUnreadCount)).catch(() => {});
+    }
+  }, [totalUnreadCount, unreadByConversation]);
+
+  function incrementUnreadConversation(key: string) {
+    if (!key) return;
+    setUnreadByConversation((prev) => ({
+      ...prev,
+      [key]: (prev[key] || 0) + 1,
+    }));
+  }
+
+  function clearUnreadConversation(key: string) {
+    if (!key) return;
+    setUnreadByConversation((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function markConversationRead(scope: "dm" | "channel", targetId: string) {
+    if (!targetId) return;
+    const convKey = `${scope}:${targetId}`;
+    clearUnreadConversation(convKey);
+
+    setReceiptsByMessageId((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      const list = scope === "dm" ? dmMessages : channelMessages;
+      for (const m of list) {
+        const msg = m as MessageWithMeta;
+        const ownerId = msg.author_id ?? msg.sender_id;
+        if (ownerId && ownerId === meRef.current?.id && msg.id && next[msg.id] !== "read") {
+          next[msg.id] = "read";
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    try {
+      if (scope === "dm") {
+        chatSocket.sendRaw({ type: "dm:read", dmChannelId: targetId });
+      } else {
+        chatSocket.sendRaw({ type: "channel:read", channelId: targetId });
+      }
+    } catch {
+      // ignora caso o backend não use esses eventos
+    }
+  }
+
+  useEffect(() => {
+    if (!token) return;
+    const isVisible =
+      typeof document === "undefined" ? true : document.visibilityState === "visible";
+    if (!isVisible) return;
+
+    if (viewMode === "dm" && activeDmId) {
+      markConversationRead("dm", activeDmId);
+    } else if (viewMode === "server" && activeChannelId && !isActiveChannelVoice) {
+      markConversationRead("channel", activeChannelId);
+    }
+  }, [activeChannelId, activeDmId, token, viewMode]);
+
   const uniqueRemotePeers = useMemo(() => {
     const byUser = new Map<string, RemotePeerStream>();
     for (const peer of call.remotePeers) {
@@ -1220,6 +1412,8 @@ export function App() {
       setPersistedVoiceChannelId(null);
     }
     setIsScreenShareMenuOpen(false);
+    setIsScreenPickerOpen(false);
+    setPendingScreenQuality(null);
     setSpotlightTileKey(null);
     call.leaveCall();
   }
@@ -1292,6 +1486,11 @@ export function App() {
         }, WEB_AWAY_AWAY_OFFLINE_MS);
       } else {
         handleUserActivity();
+        if (viewModeRef.current === "dm" && activeDmIdRef.current) {
+          markConversationRead("dm", activeDmIdRef.current);
+        } else if (viewModeRef.current === "server" && activeChannelIdRef.current) {
+          markConversationRead("channel", activeChannelIdRef.current);
+        }
       }
     }
 
@@ -1404,6 +1603,9 @@ export function App() {
   }, [call.audioMuted, call.localStream, call.micMuted, call.session, me?.id, uniqueRemotePeers]);
 
   const speakingUserIds = useVoiceActivity(audioActivityEntries);
+
+  const prevVoiceStageUserIdsRef = useRef<string[]>([]);
+  const voiceStageSyncReadyRef = useRef(false);
 
   useEffect(() => {
     if (!tempBanDialogServerId && Object.keys(tempBansByServer).length === 0) return;
@@ -1717,7 +1919,7 @@ export function App() {
       }
     }
     return map;
-  }, [dms, friends, serverMembers]);
+  }, [dms, friends, me, serverMembers]);
 
   const memberAvatarById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1750,8 +1952,40 @@ export function App() {
     if (me?.id && call.session?.targetId === activeVoiceChannelId) {
       baseIds.add(me.id);
     }
+    for (const peer of uniqueRemotePeers) {
+      if (peer?.userId) baseIds.add(peer.userId);
+    }
     return Array.from(baseIds);
-  }, [activeVoiceChannelId, call.session?.targetId, me?.id, voiceParticipantsByChannel]);
+  }, [activeVoiceChannelId, call.session?.targetId, me?.id, uniqueRemotePeers, voiceParticipantsByChannel]);
+
+  useEffect(() => {
+    if (!activeVoiceChannelId) {
+      prevVoiceStageUserIdsRef.current = [];
+      voiceStageSyncReadyRef.current = false;
+      return;
+    }
+
+    const otherIds = voiceStageParticipants.filter((id) => id && id !== me?.id);
+    if (!voiceStageSyncReadyRef.current) {
+      prevVoiceStageUserIdsRef.current = otherIds;
+      voiceStageSyncReadyRef.current = true;
+      return;
+    }
+
+    const prevIds = prevVoiceStageUserIdsRef.current;
+    const joinedAny = otherIds.some((id) => !prevIds.includes(id));
+    const leftAny = prevIds.some((id) => !otherIds.includes(id));
+
+    if (!silentVoiceSyncRef.current) {
+      if (joinedAny) {
+        sounds.playVoiceJoin();
+      } else if (leftAny) {
+        sounds.playVoiceLeave();
+      }
+    }
+
+    prevVoiceStageUserIdsRef.current = otherIds;
+  }, [activeVoiceChannelId, me?.id, sounds, voiceStageParticipants]);
 
   const voiceStageTiles = useMemo<VoiceStageTile[]>(() => {
     const tiles: VoiceStageTile[] = [];
@@ -2384,14 +2618,56 @@ export function App() {
     };
   }
 
-  function handleApplyScreenShareQuality() {
+  async function handleApplyScreenShareQuality() {
     const quality = getSelectedScreenQuality();
     setIsScreenShareMenuOpen(false);
+
+    if (
+      isDesktopApp &&
+      !call.screenSharing &&
+      window.calvosDesktop?.getScreenSources &&
+      window.calvosDesktop?.setScreenSource
+    ) {
+      setPendingScreenQuality(quality);
+      setLoadingScreenSources(true);
+      setIsScreenPickerOpen(true);
+      try {
+        const sources = await window.calvosDesktop?.getScreenSources?.();
+        setScreenSources(Array.isArray(sources) ? sources : []);
+      } catch (err) {
+        console.error("[Desktop ScreenPicker] Erro ao listar fontes:", err);
+        setScreenSources([]);
+      } finally {
+        setLoadingScreenSources(false);
+      }
+      return;
+    }
+
     void call.toggleScreenShare(quality);
+  }
+
+  async function handleConfirmDesktopScreenSource(sourceId: string) {
+    const quality = pendingScreenQuality ?? getSelectedScreenQuality();
+    setIsScreenPickerOpen(false);
+    setPendingScreenQuality(null);
+    if (window.calvosDesktop?.setScreenSource) {
+      await window.calvosDesktop?.setScreenSource?.(sourceId);
+    }
+    void call.toggleScreenShare(quality);
+  }
+
+  function handleCancelDesktopScreenPicker() {
+    setIsScreenPickerOpen(false);
+    setPendingScreenQuality(null);
+    if (window.calvosDesktop?.setScreenSource) {
+      void window.calvosDesktop?.setScreenSource?.(null);
+    }
   }
 
   function handleStopScreenShareFromMenu() {
     setIsScreenShareMenuOpen(false);
+    setIsScreenPickerOpen(false);
+    setPendingScreenQuality(null);
     call.stopScreenShare();
   }
 
@@ -2541,6 +2817,7 @@ export function App() {
     }
     setVoiceChatChannelId(chId);
     setVoiceChatOpen(true);
+    markConversationRead("channel", chId);
   }
 
   function hideMessageForMe(scope: DeleteScope, messageId: string) {
@@ -2775,116 +3052,6 @@ export function App() {
 
   useEffect(() => {
     if (!token) {
-      setIsUserAway(false);
-      if (idleTimerRef.current) {
-        window.clearTimeout(idleTimerRef.current);
-        idleTimerRef.current = null;
-      }
-      if (webAwayOfflineTimerRef.current) {
-        window.clearTimeout(webAwayOfflineTimerRef.current);
-        webAwayOfflineTimerRef.current = null;
-      }
-      return;
-    }
-
-    function clearWebOfflineTimer() {
-      if (webAwayOfflineTimerRef.current) {
-        window.clearTimeout(webAwayOfflineTimerRef.current);
-        webAwayOfflineTimerRef.current = null;
-      }
-    }
-
-    function scheduleIdleTimer() {
-      if (idleTimerRef.current) {
-        window.clearTimeout(idleTimerRef.current);
-        idleTimerRef.current = null;
-      }
-
-      if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
-        setIsUserAway(false);
-        return;
-      }
-
-      idleTimerRef.current = window.setTimeout(() => {
-        if (isDesktopAppRef.current && isInVoiceChannelRef.current) {
-          setIsUserAway(false);
-          return;
-        }
-        setIsUserAway(true);
-      }, IDLE_TIMEOUT_MS);
-    }
-
-    function handleUserActivity() {
-      clearWebOfflineTimer();
-      setIsUserAway(false);
-      scheduleIdleTimer();
-    }
-
-    function handleVisibilityOrPageHide() {
-      if (isDesktopAppRef.current) {
-        return;
-      }
-
-      const hidden = document.visibilityState === "hidden";
-      if (hidden) {
-        setIsUserAway(true);
-        clearWebOfflineTimer();
-        webAwayOfflineTimerRef.current = window.setTimeout(() => {
-          chatSocket.sendPresence("offline");
-          setIsUserAway(false);
-        }, WEB_AWAY_AWAY_OFFLINE_MS);
-      } else {
-        handleUserActivity();
-      }
-    }
-
-    scheduleIdleTimer();
-
-    const events: Array<keyof WindowEventMap> = [
-      "mousemove",
-      "keydown",
-      "pointerdown",
-      "scroll",
-      "focus",
-    ];
-    for (const ev of events) {
-      window.addEventListener(ev, handleUserActivity, { passive: true });
-    }
-    document.addEventListener("visibilitychange", handleVisibilityOrPageHide);
-    window.addEventListener("pagehide", handleVisibilityOrPageHide);
-
-    return () => {
-      if (idleTimerRef.current) {
-        window.clearTimeout(idleTimerRef.current);
-        idleTimerRef.current = null;
-      }
-      clearWebOfflineTimer();
-      for (const ev of events) {
-        window.removeEventListener(ev, handleUserActivity);
-      }
-      document.removeEventListener("visibilitychange", handleVisibilityOrPageHide);
-      window.removeEventListener("pagehide", handleVisibilityOrPageHide);
-    };
-  }, [token]);
-
-  useEffect(() => {
-    if (isDesktopApp && isInVoiceChannel) {
-      setIsUserAway(false);
-    }
-  }, [isDesktopApp, isInVoiceChannel]);
-
-  useEffect(() => {
-    const unsubscribe = window.calvosDesktop?.onBeforeQuit?.(() => {
-      chatSocket.sendPresence("offline");
-      setIsUserAway(false);
-    });
-    return () => {
-      unsubscribe?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!token) {
       if (me?.id) {
         removeUserFromVoiceState(me.id);
       }
@@ -2893,6 +3060,8 @@ export function App() {
       setMemberContextMenu(null);
       setTempBanDialogServerId(null);
       setIsScreenShareMenuOpen(false);
+      setIsScreenPickerOpen(false);
+      setPendingScreenQuality(null);
       setSpotlightTileKey(null);
       setPersistedVoiceChannelId(null);
       call.leaveCall();
@@ -3182,6 +3351,18 @@ export function App() {
             setReplyMetaByMessageId((prev) => ({ ...prev, [dmMsg.id]: parsedReply! }));
           }
           if (dmSenderId && dmSenderId !== me?.id) {
+            setReceiptsByMessageId((prev) => ({ ...prev, [dmMsg.id]: "delivered" }));
+            const isViewingDm =
+              viewModeRef.current === "dm" &&
+              dmMsg.dm_channel_id === activeDmIdRef.current &&
+              (typeof document === "undefined" || document.visibilityState === "visible");
+
+            if (isViewingDm) {
+              markConversationRead("dm", dmMsg.dm_channel_id);
+            } else {
+              incrementUnreadConversation(`dm:${dmMsg.dm_channel_id}`);
+            }
+
             sounds.playMessageReceived();
             if (typeof dmMsg.content === "string") {
               checkMentionNotification(dmMsg.content, dmSenderId);
@@ -3196,6 +3377,33 @@ export function App() {
             .listDms(token)
             .then((res) => setDms(Array.isArray(res?.dms) ? res.dms : []))
             .catch(() => {});
+        } else if (ev.type === "dm:delivered" || ev.type === "dm:message:delivered") {
+          const msgId = ev.messageId ?? ev.data?.messageId ?? ev.data?.id;
+          if (msgId) {
+            setReceiptsByMessageId((prev) =>
+              prev[msgId] === "read" ? prev : { ...prev, [msgId]: "delivered" }
+            );
+          }
+        } else if (ev.type === "dm:read" || ev.type === "dm:message:read") {
+          const dmId = ev.dmId ?? ev.dmChannelId ?? ev.data?.dm_channel_id ?? ev.data?.dmId;
+          const msgId = ev.messageId ?? ev.data?.messageId;
+          if (msgId) {
+            setReceiptsByMessageId((prev) => ({ ...prev, [msgId]: "read" }));
+          } else if (dmId) {
+            setDmMessages((prev) => {
+              const nextMap: Record<string, DeliveryReceiptState> = {};
+              for (const item of prev) {
+                const owner = (item as MessageWithMeta).author_id ?? (item as MessageWithMeta).sender_id;
+                if (owner === meRef.current?.id && item?.id) {
+                  nextMap[item.id] = "read";
+                }
+              }
+              if (Object.keys(nextMap).length > 0) {
+                setReceiptsByMessageId((rPrev) => ({ ...rPrev, ...nextMap }));
+              }
+              return prev;
+            });
+          }
         } else if (ev.type === "dm:updated" || ev.type === "dm:message:updated") {
           const dmId = ev.dmId || ev.dmChannelId || ev.data?.dm_channel_id || ev.data?.dm_id;
           const msg = ev.data?.message ?? ev.message ?? ev.data;
@@ -3249,6 +3457,18 @@ export function App() {
             setReplyMetaByMessageId((prev) => ({ ...prev, [chMsg.id]: parsedReply! }));
           }
           if (chSenderId && chSenderId !== me?.id) {
+            setReceiptsByMessageId((prev) => ({ ...prev, [chMsg.id]: "delivered" }));
+            const isViewingChannel =
+              viewModeRef.current === "server" &&
+              chMsg.channel_id === activeChannelIdRef.current &&
+              (typeof document === "undefined" || document.visibilityState === "visible");
+
+            if (isViewingChannel) {
+              markConversationRead("channel", chMsg.channel_id);
+            } else if (chMsg.channel_id) {
+              incrementUnreadConversation(`channel:${chMsg.channel_id}`);
+            }
+
             sounds.playMessageReceived();
             if (typeof chMsg.content === "string") {
               checkMentionNotification(chMsg.content, chSenderId);
@@ -3263,6 +3483,18 @@ export function App() {
             setVoiceChatMessages((prev) =>
               prev.some((m) => m.id === chMsg.id) ? prev : [...prev, chMsg]
             );
+          }
+        } else if (ev.type === "channel:delivered" || ev.type === "channel:message:delivered") {
+          const msgId = ev.messageId ?? ev.data?.messageId ?? ev.data?.id;
+          if (msgId) {
+            setReceiptsByMessageId((prev) =>
+              prev[msgId] === "read" ? prev : { ...prev, [msgId]: "delivered" }
+            );
+          }
+        } else if (ev.type === "channel:read" || ev.type === "channel:message:read") {
+          const msgId = ev.messageId ?? ev.data?.messageId;
+          if (msgId) {
+            setReceiptsByMessageId((prev) => ({ ...prev, [msgId]: "read" }));
           }
         } else if (ev.type === "channel:updated" || ev.type === "channel:message:updated") {
           const msg = ev.data?.message ?? ev.message ?? ev.data;
@@ -3440,6 +3672,7 @@ export function App() {
       isAvatarModalOpen ||
       isSettingsOpen ||
       isServerSettingsOpen ||
+      isScreenPickerOpen ||
       Boolean(banModal) ||
       Boolean(editingChannelTarget) ||
       Boolean(tempBanDialogServerId)
@@ -3457,6 +3690,7 @@ export function App() {
     isAvatarModalOpen,
     isSettingsOpen,
     isServerSettingsOpen,
+    isScreenPickerOpen,
     banModal,
     editingChannelTarget,
     tempBanDialogServerId,
@@ -3518,6 +3752,8 @@ export function App() {
     setMemberContextMenu(null);
     setTempBanDialogServerId(null);
     setIsScreenShareMenuOpen(false);
+    setIsScreenPickerOpen(false);
+    setPendingScreenQuality(null);
     setSpotlightTileKey(null);
     setPersistedVoiceChannelId(null);
     stopCameraPreview();
@@ -3623,6 +3859,7 @@ export function App() {
       ]);
       setViewMode("dm");
       setActiveDmId(optimisticDmId);
+      markConversationRead("dm", optimisticDmId);
     }
     try {
       const res = await api.openOrCreateDm(targetUserId, token);
@@ -3638,6 +3875,7 @@ export function App() {
       setViewMode("dm");
       if (dmChannelId) {
         setActiveDmId(dmChannelId);
+        markConversationRead("dm", dmChannelId);
       }
     } catch (err: unknown) {
       const existingDm = dms.find(
@@ -3646,6 +3884,7 @@ export function App() {
       if (existingDm?.dm_channel_id) {
         setViewMode("dm");
         setActiveDmId(existingDm.dm_channel_id);
+        markConversationRead("dm", existingDm.dm_channel_id);
         return;
       }
       alert(getErrorMessage(err, "Não foi possível abrir a conversa direta."));
@@ -4098,6 +4337,7 @@ export function App() {
           }}
           title="Mensagens Diretas e Amigos"
           style={{
+            position: "relative",
             width: isNarrow ? 40 : 46,
             height: isNarrow ? 40 : 46,
             flexShrink: 0,
@@ -4111,6 +4351,30 @@ export function App() {
           }}
         >
           DMs
+          {totalUnreadCount > 0 && (
+            <span
+              style={{
+                position: "absolute",
+                top: -3,
+                right: -3,
+                minWidth: 18,
+                height: 18,
+                padding: "0 4px",
+                borderRadius: 999,
+                background: THEME.danger,
+                color: "#fff",
+                fontSize: 10,
+                fontWeight: 700,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                border: `2px solid ${THEME.railBg}`,
+                boxSizing: "border-box",
+              }}
+            >
+              {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
+            </span>
+          )}
         </button>
 
         <div style={{ width: 28, height: 2, background: THEME.border, margin: "2px 0", flexShrink: 0 }} />
@@ -4120,6 +4384,10 @@ export function App() {
           const srvTempBan = tempBansByServer[srv.id];
           const hasActiveTempBan = Boolean(
             srvTempBan && new Date(srvTempBan.expiresAt).getTime() > nowTick
+          );
+          const srvUnread = (srv.channels || []).reduce(
+            (sum, ch) => sum + (ch?.id ? unreadByConversation[`channel:${ch.id}`] || 0 : 0),
+            0
           );
           const initials = (srv.name || "SV")
             .split(/\s+/)
@@ -4140,10 +4408,15 @@ export function App() {
                   setTempBanDialogServerId(srv.id);
                   return;
                 }
-                setActiveChannelId(srv.channels?.[0]?.id || null);
+                const nextChId = srv.channels?.[0]?.id || null;
+                setActiveChannelId(nextChId);
+                if (nextChId) {
+                  markConversationRead("channel", nextChId);
+                }
               }}
               title={hasActiveTempBan ? `${srv.name} (Banimento temporário)` : srv.name}
               style={{
+                position: "relative",
                 width: isNarrow ? 40 : 46,
                 height: isNarrow ? 40 : 46,
                 flexShrink: 0,
@@ -4152,13 +4425,15 @@ export function App() {
                   ? `2px solid ${THEME.danger}`
                   : selected
                     ? `2px solid ${THEME.accentInfo}`
-                    : "none",
+                    : srvUnread > 0
+                      ? `2px solid ${THEME.greenPrimary}`
+                      : "none",
                 background: selected ? THEME.greenHover : THEME.surfaceBg,
                 color: "#fff",
                 fontWeight: 700,
                 fontSize: 12,
                 cursor: "pointer",
-                overflow: "hidden",
+                overflow: "visible",
                 padding: 0,
                 display: "inline-flex",
                 alignItems: "center",
@@ -4166,19 +4441,56 @@ export function App() {
                 opacity: hasActiveTempBan ? 0.75 : 1,
               }}
             >
-              {srv.icon_url ? (
-                <img
-                  src={srv.icon_url}
-                  alt={srv.name}
+              <span
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: "inherit",
+                  overflow: "hidden",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {srv.icon_url ? (
+                  <img
+                    src={srv.icon_url}
+                    alt={srv.name}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                    }}
+                  />
+                ) : (
+                  initials || "SV"
+                )}
+              </span>
+
+              {srvUnread > 0 && (
+                <span
                   style={{
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                    display: "block",
+                    position: "absolute",
+                    top: -3,
+                    right: -3,
+                    minWidth: 18,
+                    height: 18,
+                    padding: "0 4px",
+                    borderRadius: 999,
+                    background: THEME.greenPrimary,
+                    color: "#fff",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    border: `2px solid ${THEME.railBg}`,
+                    boxSizing: "border-box",
                   }}
-                />
-              ) : (
-                initials || "SV"
+                >
+                  {srvUnread > 99 ? "99+" : srvUnread}
+                </span>
               )}
             </button>
           );
@@ -4429,6 +4741,14 @@ export function App() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   {friends.filter(Boolean).map((f) => {
                     const targetUid = f.id || "";
+                    const linkedDm = dms.find((d) =>
+                      Array.isArray(d.participants) && d.participants.some((p) => p?.id === targetUid)
+                    );
+                    const friendUnread = linkedDm?.dm_channel_id
+                      ? unreadByConversation[`dm:${linkedDm.dm_channel_id}`] || 0
+                      : 0;
+                    const hasHighlight = friendUnread > 0;
+
                     return (
                       <div
                         key={f.friendship_id}
@@ -4450,7 +4770,10 @@ export function App() {
                           gap: 6,
                           padding: "6px 8px",
                           borderRadius: 6,
-                          background: THEME.railBg,
+                          background: hasHighlight ? THEME.greenSoft : THEME.railBg,
+                          border: hasHighlight
+                            ? `1px solid ${THEME.greenPrimary}`
+                            : "1px solid transparent",
                           fontSize: 12,
                           cursor: targetUid ? "pointer" : "default",
                         }}
@@ -4470,7 +4793,14 @@ export function App() {
                             size={26}
                           />
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                            <div
+                              style={{
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                fontWeight: hasHighlight ? 700 : 400,
+                                color: hasHighlight ? THEME.accentInfo : THEME.text,
+                              }}
+                            >
                               {f.display_name}
                             </div>
                             <div
@@ -4485,25 +4815,47 @@ export function App() {
                             </div>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (targetUid) void handleOpenDmWithUser(targetUid);
-                          }}
-                          style={{
-                            flexShrink: 0,
-                            background: THEME.greenPrimary,
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: 4,
-                            padding: "4px 7px",
-                            cursor: "pointer",
-                            fontSize: 11,
-                          }}
-                        >
-                          DM
-                        </button>
+
+                        {friendUnread > 0 ? (
+                          <span
+                            style={{
+                              flexShrink: 0,
+                              minWidth: 18,
+                              height: 18,
+                              padding: "0 5px",
+                              borderRadius: 999,
+                              background: THEME.greenPrimary,
+                              color: "#fff",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            {friendUnread > 99 ? "99+" : friendUnread}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (targetUid) void handleOpenDmWithUser(targetUid);
+                            }}
+                            style={{
+                              flexShrink: 0,
+                              background: THEME.greenPrimary,
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: 4,
+                              padding: "4px 7px",
+                              cursor: "pointer",
+                              fontSize: 11,
+                            }}
+                          >
+                            DM
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -4520,43 +4872,77 @@ export function App() {
                   {dms.filter(Boolean).map((dm) => {
                     const selected = dm.dm_channel_id === activeDmId;
                     const primaryOther = dm.participants?.find((p) => p && p.id !== me?.id);
+                    const dmUnread = unreadByConversation[`dm:${dm.dm_channel_id}`] || 0;
+                    const hasHighlight = !selected && dmUnread > 0;
+
                     return (
                       <button
                         key={dm.dm_channel_id}
                         onClick={() => {
                           setViewMode("dm");
                           setActiveDmId(dm.dm_channel_id);
+                          markConversationRead("dm", dm.dm_channel_id);
                         }}
                         style={{
                           display: "flex",
                           alignItems: "center",
+                          justifyContent: "space-between",
                           gap: 8,
                           textAlign: "left",
                           padding: "7px 9px",
                           borderRadius: 6,
-                          border: "none",
+                          border: hasHighlight
+                            ? `1px solid ${THEME.greenPrimary}`
+                            : "1px solid transparent",
                           cursor: "pointer",
-                          background: selected ? THEME.greenSoft : "transparent",
-                          color: selected ? THEME.accentInfo : THEME.textMuted,
-                          fontWeight: selected ? 600 : 400,
+                          background: selected
+                            ? THEME.greenSoft
+                            : hasHighlight
+                              ? "rgba(22, 163, 74, 0.11)"
+                              : "transparent",
+                          color: selected || hasHighlight ? THEME.accentInfo : THEME.textMuted,
+                          fontWeight: selected || hasHighlight ? 700 : 400,
                           fontSize: 13,
                           overflow: "hidden",
                         }}
                       >
-                        <AvatarBadge
-                          src={getAvatarForUser(primaryOther?.id, primaryOther?.avatar_url)}
-                          label={getDmTitle(dm)}
-                          size={22}
-                        />
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {getDmTitle(dm)}
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                          <AvatarBadge
+                            src={getAvatarForUser(primaryOther?.id, primaryOther?.avatar_url)}
+                            label={getDmTitle(dm)}
+                            size={22}
+                          />
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {getDmTitle(dm)}
+                          </span>
+                        </div>
+
+                        {dmUnread > 0 && (
+                          <span
+                            style={{
+                              flexShrink: 0,
+                              minWidth: 18,
+                              height: 18,
+                              padding: "0 5px",
+                              borderRadius: 999,
+                              background: THEME.greenPrimary,
+                              color: "#fff",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            {dmUnread > 99 ? "99+" : dmUnread}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -4619,27 +5005,69 @@ export function App() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   {textChannels.map((ch) => {
                     const selected = ch.id === activeChannelId;
+                    const chUnread = unreadByConversation[`channel:${ch.id}`] || 0;
+                    const hasHighlight = !selected && chUnread > 0;
+
                     return (
                       <button
                         key={ch.id}
-                        onClick={() => setActiveChannelId(ch.id)}
+                        onClick={() => {
+                          setActiveChannelId(ch.id);
+                          markConversationRead("channel", ch.id);
+                        }}
                         onContextMenu={(e) => openChannelMenu(e, ch)}
                         style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 6,
                           textAlign: "left",
                           padding: "7px 9px",
                           borderRadius: 6,
-                          border: "none",
+                          border: hasHighlight
+                            ? `1px solid ${THEME.greenPrimary}`
+                            : "1px solid transparent",
                           cursor: "pointer",
-                          background: selected ? THEME.greenSoft : "transparent",
-                          color: selected ? THEME.accentInfo : THEME.textMuted,
-                          fontWeight: selected ? 600 : 400,
+                          background: selected
+                            ? THEME.greenSoft
+                            : hasHighlight
+                              ? "rgba(22, 163, 74, 0.11)"
+                              : "transparent",
+                          color: selected || hasHighlight ? THEME.accentInfo : THEME.textMuted,
+                          fontWeight: selected || hasHighlight ? 700 : 400,
                           fontSize: 13,
                           overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
                         }}
                       >
-                        # {ch.name}
+                        <span
+                          style={{
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          # {ch.name}
+                        </span>
+                        {chUnread > 0 && (
+                          <span
+                            style={{
+                              flexShrink: 0,
+                              minWidth: 18,
+                              height: 18,
+                              padding: "0 5px",
+                              borderRadius: 999,
+                              background: THEME.greenPrimary,
+                              color: "#fff",
+                              fontSize: 10,
+                              fontWeight: 700,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            {chUnread > 99 ? "99+" : chUnread}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -5486,6 +5914,166 @@ export function App() {
         </div>
       </aside>
 
+      {/* Seletor de Tela / Janela no Desktop */}
+      {isScreenPickerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={handleCancelDesktopScreenPicker}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.78)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+            zIndex: 90,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 740,
+              maxHeight: "86dvh",
+              background: THEME.sidebarBg,
+              border: `1px solid ${THEME.border}`,
+              borderRadius: 12,
+              padding: 20,
+              display: "flex",
+              flexDirection: "column",
+              gap: 14,
+              overflow: "hidden",
+              boxShadow: "0 18px 44px rgba(0, 0, 0, 0.7)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+                  Escolha o que compartilhar
+                </h2>
+                <p style={{ margin: "4px 0 0", fontSize: 12, color: THEME.textMuted }}>
+                  Selecione uma tela inteira ou uma janela aberta no Windows.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelDesktopScreenPicker}
+                style={{
+                  background: THEME.surfaceBg,
+                  color: THEME.text,
+                  border: `1px solid ${THEME.border}`,
+                  borderRadius: 6,
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: "auto",
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                gap: 12,
+                paddingRight: 4,
+              }}
+            >
+              {loadingScreenSources ? (
+                <div style={{ fontSize: 13, color: THEME.textMuted }}>
+                  Carregando telas e janelas...
+                </div>
+              ) : screenSources.length === 0 ? (
+                <div style={{ fontSize: 13, color: THEME.textMuted }}>
+                  Nenhuma tela ou janela encontrada.
+                </div>
+              ) : (
+                screenSources.map((src) => (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => void handleConfirmDesktopScreenSource(src.id)}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      padding: 10,
+                      borderRadius: 8,
+                      border: `1px solid ${THEME.border}`,
+                      background: THEME.railBg,
+                      color: THEME.text,
+                      cursor: "pointer",
+                      textAlign: "left",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        aspectRatio: "16 / 9",
+                        borderRadius: 6,
+                        overflow: "hidden",
+                        background: "#050709",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        border: `1px solid ${THEME.border}`,
+                      }}
+                    >
+                      {src.thumbnailDataUrl ? (
+                        <img
+                          src={src.thumbnailDataUrl}
+                          alt={src.name}
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "contain",
+                            display: "block",
+                          }}
+                        />
+                      ) : (
+                        <span style={{ fontSize: 11, color: THEME.textMuted }}>
+                          {src.kind === "screen" ? "Tela" : "Janela"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                      {src.appIconDataUrl && (
+                        <img
+                          src={src.appIconDataUrl}
+                          alt=""
+                          style={{ width: 14, height: 14, flexShrink: 0, objectFit: "contain" }}
+                        />
+                      )}
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {src.name}
+                      </span>
+                    </div>
+
+                    <span style={{ fontSize: 10, color: THEME.accentInfo, fontWeight: 600 }}>
+                      {src.kind === "screen" ? "TELA INTEIRA" : "JANELA"}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Caixa de Diálogo de Banimento Temporário */}
       {tempBanDialogServerId && dialogTempBan && (
         <div
@@ -5878,7 +6466,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={handleApplyScreenShareQuality}
+              onClick={() => void handleApplyScreenShareQuality()}
               style={{
                 padding: "6px 12px",
                 borderRadius: 6,
@@ -6485,6 +7073,9 @@ export function App() {
                 const isBusy = messageActionLoadingId === msg.id;
                 const editedStamp = getEditedTimestamp(msg);
                 const replyInfo = extractReplyMeta(msg) || replyMetaByMessageId[msg.id] || null;
+                const deliveryState = isMine
+                  ? resolveDeliveryState(msg, receiptsByMessageId)
+                  : "sent";
 
                 return (
                   <div
@@ -6617,9 +7208,12 @@ export function App() {
                         marginTop: 6,
                       }}
                     >
-                      <span style={{ fontSize: 10, color: THEME.textMuted }}>
-                        {new Date(msg.created_at).toLocaleTimeString()}
-                        {editedStamp ? " · editada" : ""}
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 10, color: THEME.textMuted }}>
+                        <span>
+                          {new Date(msg.created_at).toLocaleTimeString()}
+                          {editedStamp ? " · editada" : ""}
+                        </span>
+                        {isMine && <DeliveryReceiptBadge state={deliveryState} />}
                       </span>
 
                       {!isEditing && (
@@ -6909,6 +7503,9 @@ export function App() {
               const isBusy = messageActionLoadingId === msg.id;
               const editedStamp = getEditedTimestamp(msg);
               const replyInfo = extractReplyMeta(msg) || replyMetaByMessageId[msg.id] || null;
+              const deliveryState = isMine
+                ? resolveDeliveryState(msg, receiptsByMessageId)
+                : "sent";
 
               return (
                 <div
@@ -7062,9 +7659,12 @@ export function App() {
                       marginTop: 6,
                     }}
                   >
-                    <span style={{ fontSize: 10, color: THEME.textMuted }}>
-                      {new Date(msg.created_at).toLocaleTimeString()}
-                      {editedStamp ? " · editada" : ""}
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 10, color: THEME.textMuted }}>
+                      <span>
+                        {new Date(msg.created_at).toLocaleTimeString()}
+                        {editedStamp ? " · editada" : ""}
+                      </span>
+                      {isMine && <DeliveryReceiptBadge state={deliveryState} />}
                     </span>
 
                     {!isEditing && (
