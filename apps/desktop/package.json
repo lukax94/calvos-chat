@@ -1,6 +1,6 @@
 {
   "name": "@calvos-chat/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Aplicação desktop do Calvo's Chat em Electron",
   "author": "Calvo's Chat",
   "private": true,
