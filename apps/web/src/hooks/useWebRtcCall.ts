@@ -327,15 +327,29 @@ export function useWebRtcCall(
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
+          console.debug("[WebRTC][ICE local]", peerId, ev.candidate.type || "host", ev.candidate.protocol || "");
           try {
             chatSocket.sendIceCandidate(scope, targetId, ev.candidate.toJSON(), peerId);
-          } catch {
-            // ignora se socket desconectou
+          } catch (err) {
+            console.warn("[WebRTC][ICE send err]", peerId, err);
           }
         }
       };
 
+      pc.onicegatheringstatechange = () => {
+        console.log("[WebRTC][ICE gathering]", peerId, pc.iceGatheringState);
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        console.log("[WebRTC][ICE conn]", peerId, pc.iceConnectionState);
+      };
+
+      pc.onsignalingstatechange = () => {
+        console.log("[WebRTC][Signaling]", peerId, pc.signalingState);
+      };
+
       pc.onconnectionstatechange = () => {
+        console.log("[WebRTC][Peer state]", peerId, pc.connectionState, "ICE:", pc.iceConnectionState);
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
           removeRemotePeer(peerId);
         }
@@ -350,11 +364,26 @@ export function useWebRtcCall(
   const createAndSendOffer = useCallback(
     async (peerId: string, scope: CallScope, targetId: string) => {
       const pc = getOrCreatePeerConnection(peerId, scope, targetId);
+      if (pc.signalingState !== "stable") {
+        console.warn("[WebRTC][Offer skip] signalingState not stable:", peerId, pc.signalingState);
+        return;
+      }
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      console.log("[WebRTC][Offer sent]", peerId, scope, targetId);
       chatSocket.sendOffer(scope, targetId, offer, peerId);
     },
     [getOrCreatePeerConnection]
+  );
+
+  const connectToPeer = useCallback(
+    async (peerId: string) => {
+      const current = activeSessionState;
+      if (!current || !peerId || peerId === myUserId) return;
+      console.log("[WebRTC][Connect peer]", peerId, current.scope, current.targetId);
+      await createAndSendOffer(peerId, current.scope, current.targetId);
+    },
+    [createAndSendOffer, myUserId]
   );
 
   const renegotiateAllPeers = useCallback(async () => {
@@ -712,29 +741,74 @@ export function useWebRtcCall(
         if (current && payload?.targetId === current.targetId && current.scope === "dm") {
           cleanupAllMediaAndPeers();
         }
+      } else if (ev.type === "voice:participants" || ev.type === "voice:peer-joined") {
+        const raw = (ev.data || ev) as any;
+        const current = activeSessionState;
+        const channelId = raw?.channelId ?? raw?.channel_id ?? raw?.targetId;
+        if (!current || current.scope !== "voice" || !channelId || channelId !== current.targetId) {
+          return;
+        }
+        const ids: string[] = Array.isArray(raw?.userIds)
+          ? raw.userIds
+          : raw?.userId
+            ? [raw.userId]
+            : [];
+        for (const uid of ids) {
+          if (!uid || uid === myUserId) continue;
+          // Deterministic tie-breaker so only one side initiates offer when both see each other
+          if (myUserId && String(myUserId) < String(uid) && !peerConnections.has(uid)) {
+            void createAndSendOffer(uid, current.scope, current.targetId);
+          }
+        }
+      } else if (ev.type === "voice:peer-left") {
+        const raw = (ev.data || ev) as any;
+        const leftId = raw?.userId ?? raw?.user_id;
+        if (leftId && leftId !== myUserId) {
+          removeRemotePeer(leftId);
+        }
       } else if (ev.type === "webrtc:offer") {
         const payload = (ev.data || ev) as CallSignalPayload;
         const current = activeSessionState;
         if (!current || !payload?.offer || !payload.fromUserId) return;
 
-        const existingRemoteStream = remotePeersRefFallback(payload.fromUserId);
-        if (existingRemoteStream) {
-          existingRemoteStream.getVideoTracks().forEach((vt) => {
-            existingRemoteStream.removeTrack(vt);
-          });
+        const pc = getOrCreatePeerConnection(payload.fromUserId, current.scope, current.targetId);
+        const offerCollision = pc.signalingState !== "stable";
+
+        if (offerCollision) {
+          const polite = Boolean(myUserId && String(myUserId) > String(payload.fromUserId));
+          console.warn(
+            "[WebRTC][Glare]",
+            payload.fromUserId,
+            "state:",
+            pc.signalingState,
+            "polite:",
+            polite
+          );
+          if (!polite) {
+            return;
+          }
+          try {
+            await pc.setLocalDescription({ type: "rollback" } as RTCSessionDescriptionInit);
+          } catch {
+            // ignora se rollback não suportado
+          }
         }
 
-        const pc = getOrCreatePeerConnection(payload.fromUserId, current.scope, current.targetId);
         await pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
 
         const queued = queuedIceCandidates.get(payload.fromUserId) || [];
         for (const cand of queued) {
-          await pc.addIceCandidate(new RTCIceCandidate(cand));
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+          } catch (err) {
+            console.warn("[WebRTC][ICE queued add err]", payload.fromUserId, err);
+          }
         }
         queuedIceCandidates.delete(payload.fromUserId);
 
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
+        console.log("[WebRTC][Answer sent]", payload.fromUserId);
         chatSocket.sendAnswer(current.scope, current.targetId, answer, payload.fromUserId);
       } else if (ev.type === "webrtc:answer") {
         const payload = (ev.data || ev) as CallSignalPayload;
@@ -762,13 +836,6 @@ export function useWebRtcCall(
       }
     });
 
-    function remotePeersRefFallback(peerId: string): MediaStream | null {
-      const pc = peerConnections.get(peerId);
-      if (!pc) return null;
-      const receivers = pc.getReceivers();
-      const firstTrack = receivers[0]?.track;
-      return firstTrack ? new MediaStream() : null;
-    }
 
     return () => {
       unsub();
@@ -811,5 +878,6 @@ export function useWebRtcCall(
     toggleCamera,
     toggleScreenShare,
     stopScreenShare,
+    connectToPeer,
   };
 }
