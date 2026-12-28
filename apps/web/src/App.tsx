@@ -1094,7 +1094,14 @@ export function App() {
   const [showSplash, setShowSplash] = useState(false);
   const [splashMinElapsed, setSplashMinElapsed] = useState(false);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [resetToken] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("resetToken")
+  );
+  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot" | "reset">(
+    resetToken ? "reset" : "login"
+  );
+  const [authNotice, setAuthNotice] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -3891,6 +3898,30 @@ export function App() {
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
     setAuthError("");
+    setAuthNotice("");
+    if (authMode === "forgot" || authMode === "reset") {
+      setAuthLoading(true);
+      try {
+        if (authMode === "forgot") {
+          const res = await api.forgotPassword(email);
+          setAuthNotice(res.message);
+        } else {
+          if (!resetToken) throw new Error("Link de redefinição inválido.");
+          if (password !== confirmPassword) throw new Error("As senhas não conferem.");
+          const res = await api.resetPassword(resetToken, password);
+          window.history.replaceState(null, "", window.location.pathname);
+          setPassword("");
+          setConfirmPassword("");
+          setAuthMode("login");
+          setAuthNotice(res.message);
+        }
+      } catch (err: unknown) {
+        setAuthError(getErrorMessage(err, "Falha na redefinição de senha."));
+      } finally {
+        setAuthLoading(false);
+      }
+      return;
+    }
     setAuthLoading(true);
     try {
       const res =
@@ -4288,10 +4319,20 @@ export function App() {
           <p style={{ margin: "0 0 20px", color: THEME.textMuted, fontSize: 14 }}>
             {authMode === "login"
               ? "Entre na sua conta para conversar em tempo real."
-              : "Crie a sua conta no Calvo's Chat."}
+              : authMode === "register"
+                ? "Crie a sua conta no Calvo's Chat."
+                : authMode === "forgot"
+                  ? "Informe seu e-mail e enviaremos um link para redefinir a senha."
+                  : "Escolha uma nova senha para a sua conta."}
           </p>
 
-          <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+          <div
+            style={{
+              display: authMode === "forgot" || authMode === "reset" ? "none" : "flex",
+              gap: 8,
+              marginBottom: 16,
+            }}
+          >
             <button
               type="button"
               onClick={() => setAuthMode("login")}
@@ -4327,14 +4368,15 @@ export function App() {
           </div>
 
           <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
-            E-mail
+            {authMode === "reset" ? "" : "E-mail"}
           </label>
           <input
             type="email"
-            required
+            required={authMode !== "reset"}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             style={{
+              display: authMode === "reset" ? "none" : undefined,
               width: "100%",
               padding: 10,
               marginBottom: 12,
@@ -4391,14 +4433,15 @@ export function App() {
           )}
 
           <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
-            Senha
+            {authMode === "forgot" ? "" : authMode === "reset" ? "Nova senha" : "Senha"}
           </label>
           <input
             type="password"
-            required
+            required={authMode !== "forgot"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             style={{
+              display: authMode === "forgot" ? "none" : undefined,
               width: "100%",
               padding: 10,
               marginBottom: 16,
@@ -4409,6 +4452,34 @@ export function App() {
               boxSizing: "border-box",
             }}
           />
+
+          {authMode === "reset" && (
+            <>
+              <label style={{ display: "block", fontSize: 12, marginBottom: 4, color: THEME.textMuted }}>
+                Confirmar nova senha
+              </label>
+              <input
+                type="password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: 10,
+                  marginBottom: 16,
+                  borderRadius: 6,
+                  border: `1px solid ${THEME.border}`,
+                  background: THEME.railBg,
+                  color: "#fff",
+                  boxSizing: "border-box",
+                }}
+              />
+            </>
+          )}
+
+          {authNotice && (
+            <div style={{ color: "#4ade80", fontSize: 13, marginBottom: 12 }}>{authNotice}</div>
+          )}
 
           {authError && (
             <div style={{ color: "#f87171", fontSize: 13, marginBottom: 12 }}>{authError}</div>
@@ -4428,8 +4499,35 @@ export function App() {
               cursor: "pointer",
             }}
           >
-            {authLoading ? "Aguarde..." : authMode === "login" ? "Entrar" : "Criar conta"}
+            {authLoading
+              ? "Aguarde..."
+              : authMode === "login"
+                ? "Entrar"
+                : authMode === "register"
+                  ? "Criar conta"
+                  : authMode === "forgot"
+                    ? "Enviar link de redefinição"
+                    : "Redefinir senha"}
           </button>
+
+          {authMode === "login" && (
+            <button
+              type="button"
+              onClick={() => { setAuthError(""); setAuthNotice(""); setAuthMode("forgot"); }}
+              style={{ marginTop: 14, background: "none", border: "none", color: THEME.textMuted, fontSize: 13, cursor: "pointer", padding: 0 }}
+            >
+              Esqueci minha senha
+            </button>
+          )}
+          {(authMode === "forgot" || authMode === "reset") && (
+            <button
+              type="button"
+              onClick={() => { setAuthError(""); setAuthNotice(""); setAuthMode("login"); }}
+              style={{ marginTop: 14, background: "none", border: "none", color: THEME.textMuted, fontSize: 13, cursor: "pointer", padding: 0 }}
+            >
+              Voltar para o login
+            </button>
+          )}
         </form>
       </div>
     );
