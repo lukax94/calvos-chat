@@ -29,7 +29,7 @@ function ensureCtx() {
   if (ctx.state === 'suspended') void ctx.resume();
 }
 
-export type SoundName = 'join' | 'leave' | 'mute' | 'unmute' | 'message' | 'mention';
+export type SoundName = 'join' | 'leave' | 'mute' | 'unmute' | 'message' | 'mention' | 'ring';
 export function playSound(name: SoundName) {
   try {
     ensureCtx();
@@ -40,6 +40,7 @@ export function playSound(name: SoundName) {
       case 'unmute': tone(311, 0, 0.1, 'triangle'); tone(392, 0.08, 0.12, 'triangle'); break;
       case 'message': tone(880, 0, 0.09); break;
       case 'mention': tone(988, 0, 0.1); tone(1319, 0.1, 0.14); break;
+      case 'ring': tone(740, 0, 0.18); tone(988, 0.2, 0.22); tone(740, 0.45, 0.18); tone(988, 0.65, 0.22); break;
     }
   } catch { /* som é opcional */ }
 }

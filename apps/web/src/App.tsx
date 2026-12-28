@@ -1305,6 +1305,13 @@ export function App() {
     isRinging: Boolean(call.incomingCall && !call.session),
   });
 
+  useEffect(() => {
+    if (!call.incomingCall || call.session) return;
+    playSound("ring");
+    const id = window.setInterval(() => playSound("ring"), 2000);
+    return () => window.clearInterval(id);
+  }, [call.incomingCall, call.session]);
+
   const isInVoiceChannel = call.session?.scope === "voice";
   const isInVoiceChannelRef = useRef(isInVoiceChannel);
   isInVoiceChannelRef.current = isInVoiceChannel;
