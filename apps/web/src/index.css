@@ -19,3 +19,17 @@ body,
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* Identidade calvos-chat: ameixa + âmbar */
+::selection { background: rgba(217, 119, 6, 0.45); }
+* { scrollbar-width: thin; scrollbar-color: #3a2f4d transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #3a2f4d; border-radius: 8px; }
+*::-webkit-scrollbar-thumb:hover { background: #d97706; }
+button { transition: background-color .15s ease, transform .1s ease, filter .15s ease; }
+button:hover { filter: brightness(1.12); }
+button:active { transform: scale(0.97); }
+input, textarea, select { outline: none; }
+input:focus, textarea:focus, select:focus {
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.55);
+}
+a { color: #fbbf24; }

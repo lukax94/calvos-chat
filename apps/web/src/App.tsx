@@ -14,6 +14,7 @@ import {
 } from "./services/api";
 import { chatSocket } from "./services/ws";
 import { useWebRtcCall, type RemotePeerStream } from "./hooks/useWebRtcCall";
+import { playSound } from "./services/sounds";
 import { useVoiceActivity } from "./hooks/useVoiceActivity";
 import { applyAudioOutputDevice, useMediaDevices } from "./hooks/useMediaDevices";
 import { usePeerVolumeGain } from "./hooks/usePeerVolumeGain";
@@ -32,22 +33,24 @@ const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutos sem interação -> ausente
 const WEB_AWAY_AWAY_OFFLINE_MS = 20 * 60 * 1000; // 20 minutos após fechar/sair da aba web -> offline
 
 const THEME = {
-  railBg: "#090c0f",
-  sidebarBg: "#11151a",
-  mainBg: "#161b22",
-  surfaceBg: "#1d232b",
-  surfaceHover: "#242c37",
-  border: "#222933",
-  text: "#f3f6f9",
-  textMuted: "#9aa5b4",
-  greenPrimary: "#16a34a",
-  greenHover: "#15803d",
-  greenDisabled: "#14532d",
-  greenSoft: "rgba(22, 163, 74, 0.16)",
-  mineBubble: "#132a1e",
-  mineBubbleBorder: "#1b432e",
+  // Identidade calvos-chat: carvão ameixa + âmbar "brilho da careca",
+  // base familiar tipo Discord, sem ser cópia do blurple.
+  railBg: "#120d16",
+  sidebarBg: "#1a1420",
+  mainBg: "#211a2b",
+  surfaceBg: "#2a2138",
+  surfaceHover: "#352a47",
+  border: "#3a2f4d",
+  text: "#f5f0fa",
+  textMuted: "#b3a6c4",
+  greenPrimary: "#d97706",
+  greenHover: "#b45309",
+  greenDisabled: "#78350f",
+  greenSoft: "rgba(217, 119, 6, 0.16)",
+  mineBubble: "#3a2a12",
+  mineBubbleBorder: "#5c4318",
   danger: "#dc2626",
-  accentInfo: "#4ade80",
+  accentInfo: "#fbbf24",
 };
 
 
@@ -526,7 +529,7 @@ function VoiceParticipantCard({
           style={{
             width: 28,
             height: 28,
-            borderRadius: 6,
+            borderRadius: 10,
             border: `1px solid ${THEME.border}`,
             background: "rgba(9, 12, 15, 0.85)",
             color: THEME.text,
@@ -548,7 +551,7 @@ function VoiceParticipantCard({
           bottom: 8,
           background: "rgba(9, 12, 15, 0.82)",
           border: `1px solid ${speaking ? THEME.accentInfo : THEME.border}`,
-          borderRadius: 6,
+          borderRadius: 10,
           padding: "3px 8px",
           fontSize: 11,
           fontWeight: 600,
@@ -886,7 +889,7 @@ function renderFormattedMessageContent(text: string, currentUsername?: string | 
             background: "rgba(250, 204, 21, 0.16)",
             color: "#fde047",
             border: "1px solid rgba(250, 204, 21, 0.35)",
-            borderRadius: 4,
+            borderRadius: 8,
             padding: "0 5px",
             fontWeight: 700,
             fontSize: "0.95em",
@@ -909,7 +912,7 @@ function renderFormattedMessageContent(text: string, currentUsername?: string | 
             border: isMentioningMe
               ? `1px solid ${THEME.accentInfo}`
               : "1px solid rgba(74, 222, 128, 0.28)",
-            borderRadius: 4,
+            borderRadius: 8,
             padding: "0 5px",
             fontWeight: isMentioningMe ? 700 : 600,
             fontSize: "0.95em",
@@ -3491,6 +3494,7 @@ export function App() {
             setReplyMetaByMessageId((prev) => ({ ...prev, [dmMsg.id]: parsedReply! }));
           }
           if (dmSenderId && dmSenderId !== me?.id) {
+            playSound("message");
             setReceiptsByMessageId((prev) => ({ ...prev, [dmMsg.id]: "delivered" }));
             const isViewingDm =
               viewModeRef.current === "dm" &&
@@ -4339,7 +4343,7 @@ export function App() {
               style={{
                 flex: 1,
                 padding: 8,
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 cursor: "pointer",
                 background: authMode === "login" ? THEME.greenPrimary : THEME.railBg,
@@ -4355,7 +4359,7 @@ export function App() {
               style={{
                 flex: 1,
                 padding: 8,
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 cursor: "pointer",
                 background: authMode === "register" ? THEME.greenPrimary : THEME.railBg,
@@ -4380,7 +4384,7 @@ export function App() {
               width: "100%",
               padding: 10,
               marginBottom: 12,
-              borderRadius: 6,
+              borderRadius: 10,
               border: `1px solid ${THEME.border}`,
               background: THEME.railBg,
               color: "#fff",
@@ -4402,7 +4406,7 @@ export function App() {
                   width: "100%",
                   padding: 10,
                   marginBottom: 12,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: `1px solid ${THEME.border}`,
                   background: THEME.railBg,
                   color: "#fff",
@@ -4422,7 +4426,7 @@ export function App() {
                   width: "100%",
                   padding: 10,
                   marginBottom: 12,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: `1px solid ${THEME.border}`,
                   background: THEME.railBg,
                   color: "#fff",
@@ -4445,7 +4449,7 @@ export function App() {
               width: "100%",
               padding: 10,
               marginBottom: 16,
-              borderRadius: 6,
+              borderRadius: 10,
               border: `1px solid ${THEME.border}`,
               background: THEME.railBg,
               color: "#fff",
@@ -4467,7 +4471,7 @@ export function App() {
                   width: "100%",
                   padding: 10,
                   marginBottom: 16,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: `1px solid ${THEME.border}`,
                   background: THEME.railBg,
                   color: "#fff",
@@ -4491,7 +4495,7 @@ export function App() {
             style={{
               width: "100%",
               padding: 11,
-              borderRadius: 6,
+              borderRadius: 10,
               border: "none",
               background: THEME.greenPrimary,
               color: "#fff",
@@ -4864,7 +4868,7 @@ export function App() {
                     background: THEME.surfaceBg,
                     color: THEME.text,
                     border: `1px solid ${THEME.border}`,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 7px",
                     cursor: "pointer",
                     display: "inline-flex",
@@ -4882,7 +4886,7 @@ export function App() {
                   background: THEME.surfaceBg,
                   color: THEME.text,
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "5px 8px",
                   cursor: "pointer",
                   fontSize: 11,
@@ -4903,7 +4907,7 @@ export function App() {
                     flex: 1,
                     minWidth: 0,
                     padding: "7px 9px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: THEME.greenPrimary,
                     color: "#fff",
@@ -4927,7 +4931,7 @@ export function App() {
                   style={{
                     flexShrink: 0,
                     padding: "7px 9px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -4958,7 +4962,7 @@ export function App() {
                         style={{
                           background: THEME.railBg,
                           padding: 7,
-                          borderRadius: 6,
+                          borderRadius: 10,
                           display: "flex",
                           justifyContent: "space-between",
                           alignItems: "center",
@@ -4976,7 +4980,7 @@ export function App() {
                               background: THEME.greenPrimary,
                               color: "#fff",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               padding: "2px 6px",
                               cursor: "pointer",
                             }}
@@ -4989,7 +4993,7 @@ export function App() {
                               background: THEME.danger,
                               color: "#fff",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               padding: "2px 6px",
                               cursor: "pointer",
                             }}
@@ -5040,7 +5044,7 @@ export function App() {
                           alignItems: "center",
                           gap: 6,
                           padding: "6px 8px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           background: hasHighlight ? THEME.greenSoft : THEME.railBg,
                           border: hasHighlight
                             ? `1px solid ${THEME.greenPrimary}`
@@ -5118,7 +5122,7 @@ export function App() {
                               background: THEME.greenPrimary,
                               color: "#fff",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               padding: "4px 7px",
                               cursor: "pointer",
                               fontSize: 11,
@@ -5161,7 +5165,7 @@ export function App() {
                           gap: 8,
                           textAlign: "left",
                           padding: "7px 9px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: hasHighlight
                             ? `1px solid ${THEME.greenPrimary}`
                             : "1px solid transparent",
@@ -5253,7 +5257,7 @@ export function App() {
                 style={{
                   marginTop: 4,
                   padding: "7px 10px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.text,
@@ -5294,7 +5298,7 @@ export function App() {
                           gap: 6,
                           textAlign: "left",
                           padding: "7px 9px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: hasHighlight
                             ? `1px solid ${THEME.greenPrimary}`
                             : "1px solid transparent",
@@ -5367,7 +5371,7 @@ export function App() {
                         onContextMenu={(e) => openChannelMenu(e, ch)}
                         style={{
                           background: inThisVoice ? THEME.greenSoft : "transparent",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           padding: "4px 6px",
                         }}
                       >
@@ -5413,7 +5417,7 @@ export function App() {
                               style={{
                                 width: 22,
                                 height: 22,
-                                borderRadius: 4,
+                                borderRadius: 8,
                                 border: "none",
                                 background:
                                   voiceChatOpen && voiceChatChannelId === ch.id
@@ -5445,7 +5449,7 @@ export function App() {
                               style={{
                                 width: 22,
                                 height: 22,
-                                borderRadius: 4,
+                                borderRadius: 8,
                                 border: "none",
                                 background: "transparent",
                                 color: THEME.textMuted,
@@ -5591,7 +5595,7 @@ export function App() {
                                           style={{
                                             width: 22,
                                             height: 22,
-                                            borderRadius: 4,
+                                            borderRadius: 8,
                                             border: `1px solid ${
                                               call.micMuted
                                                 ? "rgba(248, 113, 113, 0.45)"
@@ -5630,7 +5634,7 @@ export function App() {
                                           style={{
                                             width: 22,
                                             height: 22,
-                                            borderRadius: 4,
+                                            borderRadius: 8,
                                             border: `1px solid ${
                                               call.audioMuted
                                                 ? "rgba(248, 113, 113, 0.45)"
@@ -5661,7 +5665,7 @@ export function App() {
                                           style={{
                                             width: 22,
                                             height: 22,
-                                            borderRadius: 4,
+                                            borderRadius: 8,
                                             border: "none",
                                             background: THEME.danger,
                                             color: "#fff",
@@ -5700,7 +5704,7 @@ export function App() {
                       style={{
                         width: "100%",
                         padding: "7px 9px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: "none",
                         background: THEME.greenPrimary,
                         color: "#fff",
@@ -5722,7 +5726,7 @@ export function App() {
                         background: THEME.railBg,
                         border: `1px solid ${THEME.border}`,
                         padding: 8,
-                        borderRadius: 6,
+                        borderRadius: 10,
                       }}
                     >
                       <div style={{ display: "flex", gap: 4 }}>
@@ -5732,7 +5736,7 @@ export function App() {
                           style={{
                             flex: 1,
                             padding: "4px 6px",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             border: "none",
                             fontSize: 11,
                             fontWeight: 600,
@@ -5750,7 +5754,7 @@ export function App() {
                           style={{
                             flex: 1,
                             padding: "4px 6px",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             border: "none",
                             fontSize: 11,
                             fontWeight: 600,
@@ -5778,7 +5782,7 @@ export function App() {
                         style={{
                           minWidth: 0,
                           padding: "6px 8px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: `1px solid ${THEME.border}`,
                           background: THEME.surfaceBg,
                           color: "#fff",
@@ -5793,7 +5797,7 @@ export function App() {
                             flex: 1,
                             minWidth: 0,
                             padding: "6px 8px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background:
                               newChannelName.trim().length < 2
@@ -5816,7 +5820,7 @@ export function App() {
                           style={{
                             flexShrink: 0,
                             padding: "6px 8px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.surfaceBg,
                             color: THEME.text,
@@ -5840,7 +5844,7 @@ export function App() {
                       style={{
                         width: "100%",
                         padding: "7px 9px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: `1px solid ${THEME.border}`,
                         background: THEME.surfaceBg,
                         color: "#fff",
@@ -5862,7 +5866,7 @@ export function App() {
                         background: THEME.railBg,
                         border: `1px solid ${THEME.border}`,
                         padding: 8,
-                        borderRadius: 6,
+                        borderRadius: 10,
                       }}
                     >
                       <input
@@ -5879,7 +5883,7 @@ export function App() {
                         style={{
                           minWidth: 0,
                           padding: "6px 8px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: `1px solid ${THEME.border}`,
                           background: THEME.surfaceBg,
                           color: "#fff",
@@ -5894,7 +5898,7 @@ export function App() {
                             flex: 1,
                             minWidth: 0,
                             padding: "6px 8px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: !addMemberUsername.trim()
                               ? THEME.greenDisabled
@@ -5916,7 +5920,7 @@ export function App() {
                           style={{
                             flexShrink: 0,
                             padding: "6px 8px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.surfaceBg,
                             color: THEME.text,
@@ -5940,7 +5944,7 @@ export function App() {
                     background: THEME.railBg,
                     border: `1px solid ${THEME.border}`,
                     padding: 7,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     wordBreak: "break-word",
                   }}
                 >
@@ -6040,7 +6044,7 @@ export function App() {
               style={{
                 width: 30,
                 height: 30,
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${call.micMuted ? "rgba(248, 113, 113, 0.45)" : THEME.border}`,
                 background: call.micMuted ? "rgba(220, 38, 38, 0.16)" : THEME.surfaceBg,
                 color: call.micMuted ? "#f87171" : THEME.text,
@@ -6065,7 +6069,7 @@ export function App() {
               style={{
                 width: 30,
                 height: 30,
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${call.audioMuted ? "rgba(248, 113, 113, 0.45)" : THEME.border}`,
                 background: call.audioMuted ? "rgba(220, 38, 38, 0.16)" : THEME.surfaceBg,
                 color: call.audioMuted ? "#f87171" : THEME.text,
@@ -6088,7 +6092,7 @@ export function App() {
                   style={{
                     width: 30,
                     height: 30,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${
                       call.cameraEnabled ? "rgba(248, 113, 113, 0.45)" : THEME.border
                     }`,
@@ -6119,7 +6123,7 @@ export function App() {
                   style={{
                     width: 30,
                     height: 30,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${
                       call.screenSharing
                         ? "rgba(74, 222, 128, 0.5)"
@@ -6146,7 +6150,7 @@ export function App() {
                   style={{
                     width: 30,
                     height: 30,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: THEME.danger,
                     color: "#fff",
@@ -6169,7 +6173,7 @@ export function App() {
               style={{
                 width: 30,
                 height: 30,
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${THEME.border}`,
                 background: THEME.surfaceBg,
                 color: THEME.text,
@@ -6235,7 +6239,7 @@ export function App() {
                   background: THEME.surfaceBg,
                   color: THEME.text,
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "6px 12px",
                   fontSize: 12,
                   cursor: "pointer",
@@ -6286,7 +6290,7 @@ export function App() {
                       style={{
                         width: "100%",
                         aspectRatio: "16 / 9",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         overflow: "hidden",
                         background: "#050709",
                         display: "flex",
@@ -6415,7 +6419,7 @@ export function App() {
                 onClick={() => setTempBanDialogServerId(null)}
                 style={{
                   padding: "8px 16px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.text,
@@ -6462,7 +6466,7 @@ export function App() {
             style={{
               width: "100%",
               padding: "7px 10px",
-              borderRadius: 6,
+              borderRadius: 10,
               border: "none",
               background: THEME.surfaceBg,
               color: THEME.text,
@@ -6480,7 +6484,7 @@ export function App() {
             style={{
               width: "100%",
               padding: "7px 10px",
-              borderRadius: 6,
+              borderRadius: 10,
               border: "none",
               background: THEME.danger,
               color: "#fff",
@@ -6540,7 +6544,7 @@ export function App() {
                     style={{
                       width: "100%",
                       padding: "6px 8px",
-                      borderRadius: 6,
+                      borderRadius: 10,
                       border: `1px solid ${isCurrent ? THEME.greenPrimary : THEME.border}`,
                       background: isCurrent ? THEME.greenSoft : THEME.surfaceBg,
                       color: isCurrent ? THEME.accentInfo : THEME.text,
@@ -6574,7 +6578,7 @@ export function App() {
                   style={{
                     width: "100%",
                     padding: "7px 10px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -6600,7 +6604,7 @@ export function App() {
                   style={{
                     width: "100%",
                     padding: "7px 10px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: THEME.danger,
                     color: "#fff",
@@ -6653,7 +6657,7 @@ export function App() {
                     onClick={() => setScreenShareRes(resOption)}
                     style={{
                       padding: "6px 0",
-                      borderRadius: 6,
+                      borderRadius: 10,
                       border: `1px solid ${active ? THEME.greenPrimary : THEME.border}`,
                       background: active ? THEME.greenSoft : THEME.surfaceBg,
                       color: active ? THEME.accentInfo : THEME.text,
@@ -6683,7 +6687,7 @@ export function App() {
                     onClick={() => setScreenShareFps(fpsOption)}
                     style={{
                       padding: "6px 0",
-                      borderRadius: 6,
+                      borderRadius: 10,
                       border: `1px solid ${active ? THEME.greenPrimary : THEME.border}`,
                       background: active ? THEME.greenSoft : THEME.surfaceBg,
                       color: active ? THEME.accentInfo : THEME.text,
@@ -6706,7 +6710,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "7px 10px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 background: THEME.danger,
                 color: "#fff",
@@ -6725,7 +6729,7 @@ export function App() {
               onClick={() => setIsScreenShareMenuOpen(false)}
               style={{
                 padding: "6px 10px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 background: THEME.surfaceBg,
                 color: THEME.textMuted,
@@ -6740,7 +6744,7 @@ export function App() {
               onClick={() => void handleApplyScreenShareQuality()}
               style={{
                 padding: "6px 12px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 background: THEME.greenPrimary,
                 color: "#fff",
@@ -6820,7 +6824,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "7px 10px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 background: menuTargetAlreadySent ? THEME.greenDisabled : THEME.greenPrimary,
                 color: "#fff",
@@ -6858,7 +6862,7 @@ export function App() {
                     style={{
                       background: THEME.surfaceBg,
                       border: `1px solid ${THEME.border}`,
-                      borderRadius: 4,
+                      borderRadius: 8,
                       color: THEME.textMuted,
                       fontSize: 10,
                       padding: "1px 5px",
@@ -6894,7 +6898,7 @@ export function App() {
                   style={{
                     width: "100%",
                     padding: "6px 8px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -6920,7 +6924,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "7px 10px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: "none",
                 background: THEME.danger,
                 color: "#fff",
@@ -6992,7 +6996,7 @@ export function App() {
                   background: THEME.surfaceBg,
                   color: THEME.accentInfo,
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "5px 9px",
                   fontSize: 11,
                   fontWeight: 600,
@@ -7012,7 +7016,7 @@ export function App() {
                     background: THEME.greenPrimary,
                     color: "#fff",
                     border: "none",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 9px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7028,7 +7032,7 @@ export function App() {
                     background: THEME.surfaceBg,
                     color: THEME.text,
                     border: `1px solid ${THEME.border}`,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 9px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7053,7 +7057,7 @@ export function App() {
                       : THEME.surfaceBg,
                   color: "#fff",
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "5px 8px",
                   fontSize: 11,
                   display: "inline-flex",
@@ -7079,7 +7083,7 @@ export function App() {
                     background: THEME.greenPrimary,
                     color: "#fff",
                     border: "none",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 10px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7098,7 +7102,7 @@ export function App() {
                   background: showRightPanelOnSmall ? THEME.greenPrimary : THEME.surfaceBg,
                   color: "#fff",
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "4px 8px",
                   fontSize: 11,
                   cursor: "pointer",
@@ -7143,7 +7147,7 @@ export function App() {
                   background: THEME.greenPrimary,
                   color: "#fff",
                   border: "none",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "6px 12px",
                   fontSize: 12,
                   fontWeight: 600,
@@ -7159,7 +7163,7 @@ export function App() {
                   background: THEME.danger,
                   color: "#fff",
                   border: "none",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "6px 12px",
                   fontSize: 12,
                   fontWeight: 600,
@@ -7207,7 +7211,7 @@ export function App() {
                     background: call.micMuted ? THEME.danger : THEME.surfaceBg,
                     color: "#fff",
                     border: `1px solid ${THEME.border}`,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 10px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7223,7 +7227,7 @@ export function App() {
                     background: call.cameraEnabled ? THEME.danger : THEME.surfaceBg,
                     color: "#fff",
                     border: `1px solid ${THEME.border}`,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 10px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7239,7 +7243,7 @@ export function App() {
                     background: call.screenSharing ? THEME.greenHover : THEME.surfaceBg,
                     color: "#fff",
                     border: `1px solid ${THEME.border}`,
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 10px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7255,7 +7259,7 @@ export function App() {
                     background: THEME.danger,
                     color: "#fff",
                     border: "none",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     padding: "5px 10px",
                     fontSize: 11,
                     fontWeight: 600,
@@ -7422,7 +7426,7 @@ export function App() {
                           autoFocus
                           style={{
                             padding: "6px 8px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: `1px solid ${THEME.greenPrimary}`,
                             background: THEME.railBg,
                             color: "#fff",
@@ -7436,7 +7440,7 @@ export function App() {
                             onClick={() => void handleSaveEditDm(msg.id)}
                             style={{
                               padding: "3px 8px",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               border: "none",
                               background: THEME.greenPrimary,
                               color: "#fff",
@@ -7452,7 +7456,7 @@ export function App() {
                             onClick={cancelEditMessage}
                             style={{
                               padding: "3px 8px",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               border: "none",
                               background: THEME.surfaceHover,
                               color: "#fff",
@@ -7501,7 +7505,7 @@ export function App() {
                               justifyContent: "center",
                               background: "rgba(9, 12, 15, 0.55)",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               color: THEME.accentInfo,
                               padding: 4,
                               cursor: "pointer",
@@ -7522,7 +7526,7 @@ export function App() {
                                 justifyContent: "center",
                                 background: "rgba(9, 12, 15, 0.55)",
                                 border: "none",
-                                borderRadius: 4,
+                                borderRadius: 8,
                                 color: THEME.text,
                                 padding: 4,
                                 cursor: "pointer",
@@ -7543,7 +7547,7 @@ export function App() {
                               justifyContent: "center",
                               background: "rgba(9, 12, 15, 0.55)",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               color: "#f87171",
                               padding: 4,
                               cursor: "pointer",
@@ -7718,7 +7722,7 @@ export function App() {
                     alignItems: "center",
                     gap: 6,
                     padding: "7px 12px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.surfaceBg,
                     color: THEME.text,
@@ -7740,7 +7744,7 @@ export function App() {
                       alignItems: "center",
                       gap: 6,
                       padding: "7px 12px",
-                      borderRadius: 6,
+                      borderRadius: 10,
                       border: `1px solid ${
                         call.cameraEnabled ? "rgba(248, 113, 113, 0.45)" : THEME.border
                       }`,
@@ -7873,7 +7877,7 @@ export function App() {
                         autoFocus
                         style={{
                           padding: "6px 8px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: `1px solid ${THEME.greenPrimary}`,
                           background: THEME.railBg,
                           color: "#fff",
@@ -7887,7 +7891,7 @@ export function App() {
                           onClick={() => void handleSaveEditChannel(msg.id)}
                           style={{
                             padding: "3px 8px",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             border: "none",
                             background: THEME.greenPrimary,
                             color: "#fff",
@@ -7903,7 +7907,7 @@ export function App() {
                           onClick={cancelEditMessage}
                           style={{
                             padding: "3px 8px",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             border: "none",
                             background: THEME.surfaceHover,
                             color: "#fff",
@@ -7952,7 +7956,7 @@ export function App() {
                             justifyContent: "center",
                             background: "rgba(9, 12, 15, 0.55)",
                             border: "none",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             color: THEME.accentInfo,
                             padding: 4,
                             cursor: "pointer",
@@ -7973,7 +7977,7 @@ export function App() {
                               justifyContent: "center",
                               background: "rgba(9, 12, 15, 0.55)",
                               border: "none",
-                              borderRadius: 4,
+                              borderRadius: 8,
                               color: THEME.text,
                               padding: 4,
                               cursor: "pointer",
@@ -7994,7 +7998,7 @@ export function App() {
                             justifyContent: "center",
                             background: "rgba(9, 12, 15, 0.55)",
                             border: "none",
-                            borderRadius: 4,
+                            borderRadius: 8,
                             color: "#f87171",
                             padding: 4,
                             cursor: "pointer",
@@ -8059,7 +8063,7 @@ export function App() {
                         gap: 8,
                         width: "100%",
                         padding: "7px 9px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: "none",
                         background: active ? THEME.greenSoft : "transparent",
                         color: cand.isAll ? "#fde047" : THEME.text,
@@ -8360,7 +8364,7 @@ export function App() {
                     flex: 1,
                     minWidth: 0,
                     padding: "8px 10px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.railBg,
                     color: "#fff",
@@ -8373,7 +8377,7 @@ export function App() {
                   style={{
                     flexShrink: 0,
                     padding: "8px 12px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: !voiceChatDraft.trim() ? THEME.greenDisabled : THEME.greenPrimary,
                     color: "#fff",
@@ -8484,7 +8488,7 @@ export function App() {
                               style={{
                                 background: THEME.railBg,
                                 padding: "7px 9px",
-                                borderRadius: 6,
+                                borderRadius: 10,
                                 display: "flex",
                                 justifyContent: "space-between",
                                 alignItems: "center",
@@ -8604,7 +8608,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "9px 11px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${THEME.border}`,
                 background: THEME.railBg,
                 color: "#fff",
@@ -8618,7 +8622,7 @@ export function App() {
                 onClick={() => setEditingChannelTarget(null)}
                 style={{
                   padding: "7px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.textMuted,
@@ -8633,7 +8637,7 @@ export function App() {
                 disabled={editingChannelName.trim().length < 2}
                 style={{
                   padding: "7px 14px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background:
                     editingChannelName.trim().length < 2
@@ -8709,7 +8713,7 @@ export function App() {
                   style={{
                     width: "100%",
                     padding: "9px 11px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: `1px solid ${THEME.border}`,
                     background: THEME.railBg,
                     color: "#fff",
@@ -8738,7 +8742,7 @@ export function App() {
                 style={{
                   width: "100%",
                   padding: "9px 11px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: `1px solid ${THEME.border}`,
                   background: THEME.railBg,
                   color: "#fff",
@@ -8755,7 +8759,7 @@ export function App() {
                 onClick={() => setBanModal(null)}
                 style={{
                   padding: "8px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.textMuted,
@@ -8770,7 +8774,7 @@ export function App() {
                 disabled={banBusy}
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.danger,
                   color: "#fff",
@@ -8841,7 +8845,7 @@ export function App() {
                   background: THEME.surfaceBg,
                   color: THEME.text,
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "6px 12px",
                   fontSize: 12,
                   cursor: "pointer",
@@ -8866,7 +8870,7 @@ export function App() {
                   onClick={() => setServerSettingsTab("general")}
                   style={{
                     padding: "6px 12px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: serverSettingsTab === "general" ? THEME.greenPrimary : THEME.surfaceBg,
                     color: "#fff",
@@ -8885,7 +8889,7 @@ export function App() {
                   }}
                   style={{
                     padding: "6px 12px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: serverSettingsTab === "bans" ? THEME.greenPrimary : THEME.surfaceBg,
                     color: "#fff",
@@ -8949,7 +8953,7 @@ export function App() {
                           style={{
                             flexShrink: 0,
                             padding: "6px 10px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.greenPrimary,
                             color: "#fff",
@@ -8988,7 +8992,7 @@ export function App() {
                           style={{
                             width: "100%",
                             padding: "9px 11px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: `1px solid ${THEME.border}`,
                             background: THEME.railBg,
                             color: "#fff",
@@ -9023,7 +9027,7 @@ export function App() {
                           disabled={savingServerSettings || serverNameDraft.trim().length < 2}
                           style={{
                             padding: "8px 16px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background:
                               savingServerSettings || serverNameDraft.trim().length < 2
@@ -9068,7 +9072,7 @@ export function App() {
                           onClick={() => void handleDeleteCurrentServer()}
                           style={{
                             padding: "8px 14px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.danger,
                             color: "#fff",
@@ -9090,7 +9094,7 @@ export function App() {
                           onClick={() => void handleLeaveCurrentServer()}
                           style={{
                             padding: "8px 14px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.danger,
                             color: "#fff",
@@ -9170,7 +9174,7 @@ export function App() {
                   background: THEME.surfaceBg,
                   color: THEME.text,
                   border: `1px solid ${THEME.border}`,
-                  borderRadius: 6,
+                  borderRadius: 10,
                   padding: "6px 12px",
                   fontSize: 12,
                   fontWeight: 600,
@@ -9195,7 +9199,7 @@ export function App() {
                 onClick={() => setSettingsTab("media")}
                 style={{
                   padding: "6px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: settingsTab === "media" ? THEME.greenPrimary : THEME.surfaceBg,
                   color: "#fff",
@@ -9214,7 +9218,7 @@ export function App() {
                 }}
                 style={{
                   padding: "6px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: settingsTab === "profile" ? THEME.greenPrimary : THEME.surfaceBg,
                   color: "#fff",
@@ -9258,7 +9262,7 @@ export function App() {
                         disabled={mediaDevices.isRefreshing}
                         style={{
                           padding: "6px 10px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: `1px solid ${THEME.border}`,
                           background: THEME.surfaceBg,
                           color: THEME.text,
@@ -9274,7 +9278,7 @@ export function App() {
                         onClick={() => void mediaDevices.requestDeviceLabelsPermission()}
                         style={{
                           padding: "6px 10px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: "none",
                           background: THEME.greenPrimary,
                           color: "#fff",
@@ -9327,7 +9331,7 @@ export function App() {
                       style={{
                         width: "100%",
                         padding: "9px 11px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: `1px solid ${THEME.border}`,
                         background: THEME.surfaceBg,
                         color: "#fff",
@@ -9376,7 +9380,7 @@ export function App() {
                               onClick={() => setMicGainPercent(100)}
                               style={{
                                 padding: "2px 6px",
-                                borderRadius: 4,
+                                borderRadius: 8,
                                 border: `1px solid ${THEME.border}`,
                                 background: THEME.surfaceBg,
                                 color: THEME.textMuted,
@@ -9424,7 +9428,7 @@ export function App() {
                           onClick={() => void handleToggleMicTest()}
                           style={{
                             padding: "5px 10px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: isMicTesting ? THEME.danger : THEME.greenPrimary,
                             color: "#fff",
@@ -9469,7 +9473,7 @@ export function App() {
                       style={{
                         width: "100%",
                         padding: "9px 11px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: `1px solid ${THEME.border}`,
                         background: THEME.surfaceBg,
                         color: "#fff",
@@ -9515,7 +9519,7 @@ export function App() {
                         onClick={() => void handleToggleCameraPreview()}
                         style={{
                           padding: "5px 10px",
-                          borderRadius: 6,
+                          borderRadius: 10,
                           border: "none",
                           background: cameraPreviewStream ? THEME.danger : THEME.greenPrimary,
                           color: "#fff",
@@ -9540,7 +9544,7 @@ export function App() {
                       style={{
                         width: "100%",
                         padding: "9px 11px",
-                        borderRadius: 6,
+                        borderRadius: 10,
                         border: `1px solid ${THEME.border}`,
                         background: THEME.surfaceBg,
                         color: "#fff",
@@ -9613,7 +9617,7 @@ export function App() {
                     }}
                     style={{
                       padding: "8px 12px",
-                      borderRadius: 6,
+                      borderRadius: 10,
                       border: "none",
                       background: THEME.greenPrimary,
                       color: "#fff",
@@ -9695,7 +9699,7 @@ export function App() {
                 onClick={closeAvatarModal}
                 style={{
                   padding: "8px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.textMuted,
@@ -9711,7 +9715,7 @@ export function App() {
                 disabled={savingAvatar}
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: savingAvatar ? THEME.greenDisabled : THEME.greenPrimary,
                   color: "#fff",
@@ -9784,7 +9788,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "9px 11px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${THEME.border}`,
                 background: THEME.railBg,
                 color: "#fff",
@@ -9873,7 +9877,7 @@ export function App() {
                           style={{
                             flexShrink: 0,
                             padding: "5px 10px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background: THEME.surfaceBg,
                             color: THEME.accentInfo,
@@ -9892,7 +9896,7 @@ export function App() {
                           style={{
                             flexShrink: 0,
                             padding: "5px 10px",
-                            borderRadius: 6,
+                            borderRadius: 10,
                             border: "none",
                             background:
                               alreadySent || isSending ? THEME.greenDisabled : THEME.greenPrimary,
@@ -9923,7 +9927,7 @@ export function App() {
                   background: THEME.railBg,
                   border: `1px solid ${THEME.border}`,
                   padding: "7px 10px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                 }}
               >
                 {modalFriendFeedback}
@@ -9936,7 +9940,7 @@ export function App() {
                 onClick={closeAddFriendModal}
                 style={{
                   padding: "8px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.textMuted,
@@ -9952,7 +9956,7 @@ export function App() {
                 disabled={cleanedFriendQuery.length < 2 || Boolean(sendingRequestToId)}
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background:
                     cleanedFriendQuery.length < 2 || Boolean(sendingRequestToId)
@@ -10031,7 +10035,7 @@ export function App() {
               style={{
                 width: "100%",
                 padding: "9px 11px",
-                borderRadius: 6,
+                borderRadius: 10,
                 border: `1px solid ${THEME.border}`,
                 background: THEME.railBg,
                 color: "#fff",
@@ -10046,7 +10050,7 @@ export function App() {
                 onClick={closeCreateServerModal}
                 style={{
                   padding: "8px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.surfaceBg,
                   color: THEME.textMuted,
@@ -10062,7 +10066,7 @@ export function App() {
                 disabled={newServerName.trim().length < 2}
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background:
                     newServerName.trim().length < 2 ? THEME.greenDisabled : THEME.greenPrimary,
@@ -10125,7 +10129,7 @@ export function App() {
             <div
               style={{
                 background: THEME.railBg,
-                borderRadius: 6,
+                borderRadius: 10,
                 padding: "9px 11px",
                 fontSize: 13,
                 color: THEME.text,
@@ -10145,7 +10149,7 @@ export function App() {
                 style={{
                   width: "100%",
                   padding: "9px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: `1px solid ${THEME.border}`,
                   background: THEME.surfaceBg,
                   color: THEME.text,
@@ -10166,7 +10170,7 @@ export function App() {
                   style={{
                     width: "100%",
                     padding: "9px 12px",
-                    borderRadius: 6,
+                    borderRadius: 10,
                     border: "none",
                     background: THEME.danger,
                     color: "#fff",
@@ -10187,7 +10191,7 @@ export function App() {
                 style={{
                   width: "100%",
                   padding: "9px 12px",
-                  borderRadius: 6,
+                  borderRadius: 10,
                   border: "none",
                   background: THEME.railBg,
                   color: THEME.textMuted,

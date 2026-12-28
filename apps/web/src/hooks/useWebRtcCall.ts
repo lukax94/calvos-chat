@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { chatSocket, type CallScope, type CallSignalPayload } from "../services/ws";
+import { playSound } from "../services/sounds";
 import type { MediaDevicePreferences } from "./useMediaDevices";
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -446,6 +447,7 @@ export function useWebRtcCall(
   const startCall = useCallback(
     async (scope: CallScope, targetId: string, withVideo = false) => {
       await ensureLocalAudioStream(withVideo);
+      playSound("join");
       const nextSession = { scope, targetId };
       activeSessionState = nextSession;
       setSession(nextSession);
@@ -490,6 +492,7 @@ export function useWebRtcCall(
   }, [incomingCall]);
 
   const leaveCall = useCallback(() => {
+    playSound("leave");
     const current = activeSessionState;
     if (current) {
       try {
@@ -518,6 +521,7 @@ export function useWebRtcCall(
       return;
     }
     const nextMuted = !micMuted;
+    playSound(nextMuted ? "mute" : "unmute");
     setMicMuted(nextMuted);
     applyMicTrackState(nextMuted);
   }, [applyMicTrackState, audioMuted, micMuted]);
