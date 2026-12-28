@@ -104,14 +104,19 @@ export function useWebRtcCall(
   }, []);
 
   const upsertRemoteStream = useCallback((peerId: string, stream: MediaStream) => {
+    // Publica um MediaStream novo a cada atualização: o stream interno é o
+    // mesmo objeto e ganha tracks depois, então reutilizar a identidade faz
+    // os efeitos que dependem de [stream] (player de áudio, gain) não
+    // re-dispararem quando a track de áudio/vídeo finalmente chega.
+    const published = new MediaStream(stream.getTracks());
     setRemotePeers((prev) => {
       const idx = prev.findIndex((p) => p.userId === peerId);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { userId: peerId, stream };
+        next[idx] = { userId: peerId, stream: published };
         return next;
       }
-      return [...prev, { userId: peerId, stream }];
+      return [...prev, { userId: peerId, stream: published }];
     });
   }, []);
 
@@ -354,6 +359,43 @@ export function useWebRtcCall(
           removeRemotePeer(peerId);
         }
       };
+
+      // Diagnóstico de áudio: a cada 5s, loga pacotes de áudio recebidos/
+      // enviados. Se inbound packetsReceived cresce e mesmo assim não sai
+      // som, o problema é reprodução; se fica em 0, a mídia não está chegando.
+      const statsTimer = window.setInterval(() => {
+        if (pc.connectionState === "closed" || pc.connectionState === "failed") {
+          window.clearInterval(statsTimer);
+          return;
+        }
+        if (pc.connectionState !== "connected") return;
+        void pc.getStats().then((stats) => {
+          stats.forEach((report: any) => {
+            if (report.type === "inbound-rtp" && report.kind === "audio") {
+              console.log(
+                "[WebRTC][Stats inbound audio]",
+                peerId,
+                "packetsReceived:",
+                report.packetsReceived,
+                "bytesReceived:",
+                report.bytesReceived,
+                "audioLevel:",
+                report.audioLevel
+              );
+            }
+            if (report.type === "outbound-rtp" && report.kind === "audio") {
+              console.log(
+                "[WebRTC][Stats outbound audio]",
+                peerId,
+                "packetsSent:",
+                report.packetsSent,
+                "bytesSent:",
+                report.bytesSent
+              );
+            }
+          });
+        }).catch(() => {});
+      }, 5000);
 
       peerConnections.set(peerId, pc);
       return pc;

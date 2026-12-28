@@ -18,7 +18,7 @@ const { autoUpdater } = require("electron-updater");
 function registerAutoUpdater() {
   if (!electron_1.app.isPackaged) return;
 
-  autoUpdater.crossOriginHeaders = () => [];
+  
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 

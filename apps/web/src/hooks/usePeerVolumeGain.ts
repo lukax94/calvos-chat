@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyAudioOutputDevice } from "./useMediaDevices";
 
 export function usePeerVolumeGain({
@@ -18,6 +18,21 @@ export function usePeerVolumeGain({
   const ctxRef = useRef<AudioContext | null>(null);
   const outAudioRef = useRef<HTMLAudioElement | null>(null);
   const usingWebAudioRef = useRef<boolean>(false);
+  // O stream remoto é o mesmo objeto do início ao fim da chamada; as tracks
+  // chegam depois, sem mudar a identidade. Sem escutar addtrack/removetrack,
+  // o efeito abaixo roda uma vez (sem track de áudio) e nunca mais.
+  const [trackVersion, setTrackVersion] = useState(0);
+
+  useEffect(() => {
+    if (!stream) return;
+    const bump = () => setTrackVersion((v) => v + 1);
+    stream.addEventListener("addtrack", bump);
+    stream.addEventListener("removetrack", bump);
+    return () => {
+      stream.removeEventListener("addtrack", bump);
+      stream.removeEventListener("removetrack", bump);
+    };
+  }, [stream]);
 
   useEffect(() => {
     const hasAudioTracks = Boolean(stream && stream.getAudioTracks().length > 0);
@@ -45,14 +60,23 @@ export function usePeerVolumeGain({
       return;
     }
 
-    // Silencia o elemento <audio> de fallback para não tocar em paralelo com o Web Audio gain
-    if (fallbackAudioRef.current) {
-      fallbackAudioRef.current.muted = true;
-    }
-    usingWebAudioRef.current = true;
-
     const ctx = new AudioCtx();
     ctxRef.current = ctx;
+
+    // AudioContext criado fora de um gesto direto nasce "suspended" no
+    // Chrome/Electron. Só silencia o <audio> de fallback quando o caminho
+    // do gain estiver realmente rodando; se estiver suspenso, quem toca é
+    // o fallback (senão os dois ficam mudos e a chamada fica sem áudio).
+    const syncFallbackMute = () => {
+      const running = ctx.state === "running";
+      usingWebAudioRef.current = running;
+      if (fallbackAudioRef.current) {
+        fallbackAudioRef.current.muted = running ? true : muted;
+      }
+    };
+    ctx.onstatechange = syncFallbackMute;
+    syncFallbackMute();
+    void ctx.resume().then(syncFallbackMute).catch(syncFallbackMute);
 
     const source = ctx.createMediaStreamSource(stream);
     const gain = ctx.createGain();
@@ -75,6 +99,7 @@ export function usePeerVolumeGain({
     void audioEl.play().catch(() => {});
 
     return () => {
+      ctx.onstatechange = null;
       usingWebAudioRef.current = false;
       audioEl.pause();
       audioEl.srcObject = null;
@@ -83,7 +108,8 @@ export function usePeerVolumeGain({
       void ctx.close().catch(() => {});
       ctxRef.current = null;
     };
-  }, [stream]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream, trackVersion]);
 
   useEffect(() => {
     if (gainNodeRef.current) {
